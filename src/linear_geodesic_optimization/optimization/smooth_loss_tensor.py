@@ -23,7 +23,7 @@ import numpy as np
 import numpy.typing as npt
 import scipy.sparse
 
-from linear_geodesic_optimization.construction import hessian_design
+from linear_geodesic_optimization.construction import grid
 from linear_geodesic_optimization.mesh.mesh import Mesh
 from linear_geodesic_optimization.optimization.laplacian \
     import Computer as Laplacian
@@ -47,8 +47,8 @@ def grid_operators(mesh: Mesh) -> typing.Tuple[
             'rectangle mesh'
         )
     scale = mesh.get_scale()
-    dxx, dyy, dxy, interior = hessian_design.hessian_operators(sides, scale)
-    dx, dy = hessian_design.gradient_operators(sides, scale)
+    dxx, dyy, dxy, interior = grid.hessian_operators(sides, scale)
+    dx, dy = grid.gradient_operators(sides, scale)
     return np.flatnonzero(interior), [dx, dy, dxx, dyy, dxy]
 
 

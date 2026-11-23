@@ -6,100 +6,10 @@ import networkx as nx
 import numpy as np
 import numpy.typing as npt
 import ot
-from scipy import optimize, sparse
 
 from linear_geodesic_optimization.graph import distance as graph_distance
 from linear_geodesic_optimization.data import tomography
 
-
-def get_augmented_graph(
-    graph: nx.Graph,
-    node_to_index: typing.Dict[typing.Any, int]
-) -> nx.Graph:
-    """
-    Attach a star to each vertex of a graph.
-
-    For each u and for each neighbor v of u, add an additional vertex
-    v' and an edge from u to v'. Return both the new graph and a mapping
-    from node labels of the old graph to corresponding node labels of
-    the augmented graph.
-
-    The labels of the nodes in the augmented graph are either:
-    * Integers, if the node correspond to nodes in the original graph
-    * Pairs (i, j) if the node is newly added and is connected to node i
-      in the "direction" of node j
-
-    Attributes of the duplicated nodes and edges will be identical.
-    """
-    n_nodes = len(node_to_index)
-
-    graph_augmented = nx.relabel_nodes(graph, node_to_index)
-
-    for index in range(n_nodes):
-        neighbors = list(graph_augmented.neighbors(index))
-        for neighbor in neighbors:
-            # Make a new node with copied attributes
-            graph_augmented.add_node((index, neighbor))
-            for key, value in graph_augmented.nodes[neighbor].items():
-                graph_augmented.nodes[(index, neighbor)][key] = value
-
-            # Make a new edge with copied attributes
-            graph_augmented.add_edge(index, (index, neighbor))
-            for key, value in graph_augmented.edges[index, neighbor].items():
-                graph_augmented.edges[index, (index, neighbor)][key] = value
-
-    return graph_augmented
-
-def compute_augmented_distances(
-    graph_augmented: nx.Graph,
-    distance_matrix: npt.NDArray[np.float64]
-) -> npt.NDArray[np.float64]:
-    """
-    Compute the distance matrix for an augmented graph.
-
-    As input, take an augmented graph and the distance matrix for the
-    corresponding non-augmented graph.
-
-    As output, return a new distance matrix that is describes a metric
-    on the augmented graph. The new metric space will have the old one
-    as a subspace
-
-    TODO: It would be nice if the nodes duplicated from the original
-    graph would behave nearly identically to the original nodes. That
-    is, we would have
-    * d(i, (k, l)) = d(i, l)
-    * d((i, j), k) = d(j, k)
-    * d((i, j), (k, l)) = d(j, l)
-    when i, j, k, and l are distinct.
-    """
-    n_nodes_augmented = graph_augmented.number_of_nodes()
-    distance_matrix_augmented = np.zeros((n_nodes_augmented, n_nodes_augmented))
-
-    for u_index, u in enumerate(graph_augmented.nodes):
-        if isinstance(u, int):
-            for v_index, v in enumerate(graph_augmented.nodes):
-                if isinstance(v, int):
-                    # Non-augmented -> non-augmented case
-                    distance_matrix_augmented[u_index, v_index] = distance_matrix[u, v]
-                else:
-                    # Non-augmented -> augmented case
-                    if u == v[0]:
-                        distance_matrix_augmented[u_index, v_index] = distance_matrix[u, v[1]]
-                    else:
-                        distance_matrix_augmented[u_index, v_index] = distance_matrix[u, v[0]] + distance_matrix[v[0], v[1]]
-        else:
-            for v_index, v in enumerate(graph_augmented.nodes):
-                if isinstance(v, int):
-                    # Augmented -> non-augmented case
-                    if u[0] == v:
-                        distance_matrix_augmented[u_index, v_index] = distance_matrix[u[1], v]
-                    else:
-                        distance_matrix_augmented[u_index, v_index] = distance_matrix[u[1], u[0]] + distance_matrix[u[0], v]
-                else:
-                    # Augmented -> augmented case
-                    distance_matrix_augmented[u_index, v_index] = distance_matrix[u[1], u[0]] + distance_matrix[u[0], v[0]] + distance_matrix[v[0], v[1]]
-
-    return distance_matrix_augmented
 
 def get_distribution(
     graph: nx.Graph,
@@ -119,32 +29,6 @@ def get_distribution(
         distribution[x] = alpha
     else:
         distribution[x] = 1.
-
-    return distribution
-
-def get_augmented_distribution(
-    graph: nx.Graph, graph_augmented: nx.Graph,
-    node_to_index_augmented: typing.Dict[typing.Any, int],
-    x: int, y: int, alpha: float,
-    edge_weight_label: typing.Optional[str] = None
-) -> npt.NDArray[np.float64]:
-    distribution = np.zeros(len(graph_augmented.nodes))
-
-    for neighbor in graph.neighbors(x):
-        if neighbor != y:
-            distribution[node_to_index_augmented[neighbor]] = 1. if edge_weight_label is None else \
-                graph.edges[x, neighbor][edge_weight_label] if edge_weight_label in graph.edges[x, neighbor] else \
-                0.
-    distribution[node_to_index_augmented[(x, y)]] = 1. if edge_weight_label is None else \
-            graph.edges[x, y][edge_weight_label] if edge_weight_label in graph.edges[x, y] else \
-            0.
-
-    distribution_sum = sum(distribution)
-    if distribution_sum != 0.:
-        distribution *= (1 - alpha) / distribution_sum
-        distribution[node_to_index_augmented[x]] = alpha
-    else:
-        distribution[node_to_index_augmented[x]] = 1.
 
     return distribution
 
@@ -227,7 +111,6 @@ def compute_ricci_curvature_from_traffic(
     for route, traffic_route in zip(routes, traffic):
         for u, v in itertools.pairwise(route):
             traffic_per_link[u, v] += traffic_route
-    traffic_per_link_min = min(traffic_per_link.values())  # TODO: Should we use this?
     traffic_per_link_max = max(traffic_per_link.values())
     log_traffic_per_link = {
         (u, v): np.log(traffic / traffic_per_link_max * (np.e**distribution_reweight_scale - 1) + 1)
@@ -433,7 +316,6 @@ def compute_ricci_curvature(
     edge_weight_label: typing.Optional[str] = None,
     edge_distance_label: typing.Optional[str] = None,
     alpha: float = 0.,
-    use_augmented_graph: bool = False,
     use_tomography: bool = False,
     reweight:typing.Literal[None, 'distribution', 'metric']=None,
     distribution_reweight_scale:float=2.,
@@ -450,11 +332,6 @@ def compute_ricci_curvature(
 
     The alpha parameter controls how much mass is placed on the central
     node of the distributions. Typically, a value closer to 1 is better.
-    TODO: This might not be necessarily true for the augmented graph
-    strategy, but further investigation is needed (low priority).
-
-    If desired, an augmented graph is used in the computation, meaning
-    this method differs from the original graph Ricci curvature.
     """
 
     # Create mappings between numerical IDs and node names
@@ -467,32 +344,7 @@ def compute_ricci_curvature(
     distance_matrix = graph_distance.compute_distance_matrix(graph, edge_distance_label)
 
     ricci_curvatures = {}
-    if use_augmented_graph:
-        graph_augmented = get_augmented_graph(graph, node_to_index)
-        index_to_node_augmented = [node for node in graph_augmented.nodes]
-        node_to_index_augmented = {node: index for index, node in enumerate(index_to_node_augmented)}
-        distance_matrix = compute_augmented_distances(graph_augmented, distance_matrix)
-
-        for source, destination in graph.edges:
-            distribution_source = get_augmented_distribution(
-                graph, graph_augmented, node_to_index_augmented,
-                source, destination,
-                alpha, edge_weight_label
-            )
-            distribution_destination = get_augmented_distribution(
-                graph, graph_augmented, node_to_index_augmented,
-                destination, source,
-                alpha, edge_weight_label
-            )
-
-            transportation_cost = ot.emd2(
-                distribution_source,
-                distribution_destination,
-                distance_matrix
-            )
-            edge_distance = 1. if edge_distance_label is None else graph.edges[source, destination][edge_distance_label]
-            ricci_curvatures[index_to_node[source], index_to_node[destination]] = (1. - transportation_cost / edge_distance) / (1. - alpha)
-    elif use_tomography:
+    if use_tomography:
         routes = tomography.get_shortest_routes(graph, edge_distance_label=edge_distance_label)
         traffic = tomography.compute_traffic(graph, routes, edge_weight_label)
         ricci_curvatures = {

@@ -9,6 +9,10 @@ import pytest
 
 
 GRAPHML = Path(__file__).parent / "fixtures" / "optimization_parity.graphml"
+TOY_GRAPH = (
+    Path(__file__).parents[2]
+    / "data" / "toy" / "routing_with_volumes" / "traffic" / "two_clusters" / "graph_0.json"
+)
 
 
 @pytest.mark.parametrize(
@@ -80,7 +84,7 @@ def test_optimized_output_matches_legacy(
 
 
 @pytest.mark.parametrize("smooth_loss_type", ["mvs", "tensor"])
-def test_constructed_output_matches_across_backends(tmp_path, monkeypatch, smooth_loss_type):
+def test_ridges_output_matches_across_backends(tmp_path, monkeypatch, smooth_loss_type):
     monkeypatch.setenv("POT_BACKEND_DISABLE_TENSORFLOW", "1")
     pytest.importorskip("torch")
     pytest.importorskip("ot")
@@ -90,7 +94,11 @@ def test_constructed_output_matches_across_backends(tmp_path, monkeypatch, smoot
     for backend in ("legacy", "torch"):
         directory = tmp_path / backend
         optimize(
-            filename_graphml=GRAPHML,
+            filename_json=str(TOY_GRAPH),
+            latency_threshold=4,
+            clustering_distance=500000,
+            ricci_curvature_reweight="distribution",
+            ricci_curvature_distribution_reweight_scale=1.0,
             sides=12,
             mesh_scale=0.25,
             coordinates_scale=0.8,
@@ -98,20 +106,16 @@ def test_constructed_output_matches_across_backends(tmp_path, monkeypatch, smoot
             lambda_smooth=0.002,
             smooth_loss_type=smooth_loss_type,
             directory_output=directory,
-            method="construction",
+            method="ridges",
             backend=backend,
-            hessian_iterations=3,
-            hessian_smoothness=1e-4,
-            hessian_polish_maxiter=5,
-            hessian_initialization="sphere",
-            initial_radius=80.0,
+            ridge_polish_maxiter=5,
         )
         outputs[backend] = json.loads((directory / "output.json").read_text())
 
     legacy, fast = outputs["legacy"], outputs["torch"]
     assert legacy["parameters"]["backend"] == "legacy"
     assert fast["parameters"]["backend"] == "torch"
-    assert legacy["parameters"]["method"] == fast["parameters"]["method"] == "construction"
+    assert legacy["parameters"]["method"] == fast["parameters"]["method"] == "ridges"
     assert legacy["initial"] == fast["initial"]
     np.testing.assert_allclose(fast["final"], legacy["final"], rtol=1e-7, atol=1e-7)
 

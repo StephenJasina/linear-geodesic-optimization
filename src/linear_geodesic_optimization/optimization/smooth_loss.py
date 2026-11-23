@@ -1,6 +1,5 @@
 """Module containing utilities to compute smoothness loss."""
 
-import dcelmesh
 import numpy as np
 import numpy.typing as npt
 
@@ -34,8 +33,6 @@ class Computer:
 
         # Reverse variables
         self._reverse_updates: int = mesh.get_updates() - 1
-        self._partials: npt.NDArray[np.float64] \
-            = np.zeros((self._topology.n_vertices, 3))
         self.dif_loss: npt.NDArray[np.float64] \
             = np.zeros(self._topology.n_vertices)
         """The partials of the smoothness loss, indexed by vertices."""
@@ -88,7 +85,6 @@ class Computer:
         self._laplacian.reverse()
         self._curvature.reverse()
         self._reverse_updates = self._mesh.get_updates()
-        self._partials = self._mesh.get_partials()
 
         self.dif_loss = np.zeros(self._topology.n_vertices)
         for edge, laplacian_element, dif_laplacian_elements \

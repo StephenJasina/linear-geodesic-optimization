@@ -36,10 +36,8 @@ Both scripts read the same config file. Run them from `src/`.
    - [4.3 Choosing a method](#43-choosing-a-method)
    - [4.4 Loss weights](#44-loss-weights)
    - [4.5 The curvature tube](#45-the-curvature-tube)
-   - [4.6 Route losses](#46-route-losses)
-   - [4.7 Construction method (`hessian_*`)](#47-construction-method-hessian_)
-   - [4.8 Ridges method (`ridge_*`)](#48-ridges-method-ridge_)
-   - [4.9 Internal parameters](#49-internal-parameters)
+   - [4.6 Ridges method (`ridge_*`)](#46-ridges-method-ridge_)
+   - [4.7 Internal parameters](#47-internal-parameters)
 5. [Collation parameters](#5-collation-parameters)
 6. [Recipes and rules of thumb](#6-recipes-and-rules-of-thumb)
 7. [Common errors](#7-common-errors)
@@ -48,15 +46,19 @@ Both scripts read the same config file. Run them from `src/`.
 
 ## 1. Quick start
 
-A minimal config, which builds one surface per graph with the default
-`construction` method and turns the sequence into one animation:
+A minimal config, which builds one surface per graph with the `ridges` method
+(raised ridges plus a short L-BFGS polish) and turns the sequence into one
+animation:
 
 ```json
 {
     "arguments_optimization": {
         "filename_json": ["graph_0.json", "graph_1.json", "graph_2.json"],
         "sides": [50],
-        "mesh_scale": [1.0]
+        "mesh_scale": [1.0],
+        "method": ["ridges"],
+        "ridge_polish_maxiter": [200],
+        "lambda_smooth": [0.005]
     },
     "groups_optimization": [
         ["filename_json"]
@@ -209,8 +211,8 @@ Name the parameter that varies over time, almost always `filename_json` (or
 ### `initialization`
 
 How each run's starting surface is chosen. This only matters for the `lbfgs`
-method: `construction` and `ridges` ignore seeds, so for them it only affects the
-run order and which runs are collated.
+method: `ridges` ignores seeds, so for it this only affects the run order and
+which runs are collated.
 
 | Value | Meaning |
 |---|---|
@@ -218,7 +220,7 @@ run order and which runs are collated.
 | `sequential` | Each run starts from the previous run's result in the same batch. Frames vary smoothly, but a batch runs serially. |
 | `first` | The first run of each batch is only a *seed*: it is computed first, every other run starts from it, and it is **left out** of the animation. |
 
-**How to choose:** use `sphere` for `construction` and `ridges`. For `lbfgs`,
+**How to choose:** use `sphere` for `ridges`. For `lbfgs`,
 `sequential` gives the smoothest animations (each frame is a small change of the
 previous one). `first` is useful when you want a common, well-converged starting
 point, e.g. a first entry that runs for many more iterations.
@@ -352,8 +354,7 @@ lies between 1 and `1 + s`.
 
 **How to choose:** note that with the default `0` the reweighting has **no
 effect**. `1.0` is a moderate setting and `2.0` a strong one. Larger values make
-traffic more visible, but give larger curvatures, which are harder to fit (for
-example, `hessian_slope_correction` diverges earlier).
+traffic more visible, but give larger curvatures, which are harder to fit.
 
 ### 4.2 Mesh and network placement
 
@@ -376,21 +377,20 @@ features (ridges, tubes) need enough vertices across them: a ridge or tube
 should be at least a few cells wide, where a cell is `mesh_scale / (sides − 1)`.
 For example, a `ridge_width` of 0.05 shows diagonal aliasing even at 120 sides.
 
-Things that are measured in mesh cells (the default curvature tube, and
-`hessian_tube_radius` by default) shrink when you refine the mesh. Things
+Things that are measured in mesh cells (the default curvature tube) shrink
+when you refine the mesh. Things
 measured as fractions of `mesh_scale` (most others) don't.
 
 #### `mesh_scale` (default `1.0`)
 
 The physical width of the mesh. The target curvatures are fixed numbers, so this
 sets how strongly the surface must bend: on a wider mesh, the same curvature
-produces relief that is taller relative to the mesh width (for `construction`,
-heights grow like `mesh_scale²`, so relative relief grows like `mesh_scale`).
+produces relief that is taller relative to the mesh width.
 
 **How to choose:** surfaces at `mesh_scale` 0.05–0.25 look flat purely for this
 reason. Use about `1` for a gentle surface and about `4` for tall, dramatic
 relief. Several other parameters should change with it, notably
-`lambda_smooth` (roughly ∝ 1/`mesh_scale²`) and `hessian_smoothness`. Put them in
+`lambda_smooth` (roughly ∝ 1/`mesh_scale²`). Put them in
 the same group so they move together.
 
 #### `coordinates_scale` (default `0.8`)
@@ -400,12 +400,11 @@ occupies, centered. Node coordinates are projected with Mercator first.
 
 **How to choose:** `0.8` leaves a margin so that features near the outer nodes
 aren't cut off by the mesh boundary. Use less (0.6–0.7) if you see boundary
-effects, especially with `hessian_boundary: "fixed"` or wide ridges.
+effects, especially with wide ridges.
 
 #### `initial_radius` (default `null`)
 
-The starting surface for `lbfgs` (and for `construction` with
-`hessian_initialization: "sphere"`): a sphere cap of this radius, measured as if
+The starting surface for `lbfgs`: a sphere cap of this radius, measured as if
 the mesh were the unit square, shifted so its lowest point is 0. `null` means an
 infinite radius, i.e. a flat start.
 
@@ -426,38 +425,36 @@ ragged surface boundary. Usually leave it `null`.
 
 | Parameter | Default | Values |
 |---|---|---|
-| `method` | `"construction"` | `construction`, `ridges`, `lbfgs` |
+| `method` | `"lbfgs"` | `lbfgs`, `ridges` |
 | `backend` | `"torch"` | `torch`, `legacy` |
 | `maxiter` | `null` (scipy's default cap) | `lbfgs` only |
 | `initialization_file_path` | `null` | set automatically |
 
 #### `method`
 
-How the surface heights are produced. All three methods report the same loss
-(sections 4.4–4.6), so their results are directly comparable.
+How the surface heights are produced. Both methods report the same loss
+(sections 4.4–4.5), so their results are directly comparable.
 
-- **`construction`** turns each edge's curvature into a target Hessian (a dome
-  for positive curvature, a saddle for negative) and solves for the heights with
-  a few sparse linear solves. It is fast (well under a second) and interpretable:
-  every feature traces back to an edge. It recovers most of what L-BFGS achieves
-  on the curvature loss, and an optional L-BFGS polish (`hessian_polish_maxiter`)
-  closes the rest. Parameters: section 4.7.
 - **`ridges`** raises a ridge along each edge, with heights set by **traffic
   throughput**, so everything is above the plane z = 0 and busy parts of the
   network are high ground. The raw ridges are only a starting point; the L-BFGS
   polish (`ridge_polish_maxiter`) does the actual curvature fitting, while
   keeping the throughput ordering. This is the method to use when you want
   geodesics on the surface to follow the network's routes. Needs edge
-  throughputs (JSON with traffic). Parameters: section 4.8.
+  throughputs (JSON with traffic). Parameters: section 4.6.
 - **`lbfgs`** minimizes the loss directly with L-BFGS-B from a sphere cap or a
   seed run. It is the original method and the baseline. It is slow (often
   thousands of iterations) and can get stuck, but it makes no structural
   assumptions.
 
-**How to choose:** start with `construction` for a quick look. Use `ridges` with
-a polish when traffic and routes matter. Use `lbfgs` for comparisons with
-earlier results. Configs that run L-BFGS must say `"method": ["lbfgs"]`
-explicitly.
+**How to choose:** use `ridges` with a polish when traffic and routes matter.
+Use `lbfgs` for comparisons with earlier results. Set `method` explicitly in
+every config.
+
+(A third method, `construction`, which solved for the heights from target
+Hessians, was removed in November 2026, along with its `hessian_*` parameters
+and the route losses `lambda_geodesic` and `lambda_stretch`. Older outputs may
+still record them.)
 
 #### `backend` (default `"torch"`)
 
@@ -468,8 +465,8 @@ to within floating point error. Use `legacy` only to cross-check.
 #### `maxiter` (default `null`)
 
 The maximum number of L-BFGS iterations for `method: "lbfgs"`. `null` uses
-scipy's default limit (15000). The polishes of the other methods have their own
-`*_polish_maxiter` parameters.
+scipy's default limit (15000). The ridges polish has its own
+`ridge_polish_maxiter`.
 
 **How to choose:** L-BFGS usually runs to several thousand iterations. A few
 hundred gives a rough picture.
@@ -486,7 +483,6 @@ is
 
 ```
 loss = lambda_curvature · L_curvature + lambda_smooth · L_smooth
-       + lambda_geodesic · L_geodesic + lambda_stretch · L_stretch
 ```
 
 | Parameter | Default |
@@ -534,8 +530,7 @@ Which smoothness penalty to use:
   between neighboring vertices. It penalizes changes in curvature *direction* as
   well as magnitude, but not uniform curvature.
 
-**How to choose:** `mvs` is the default and what most configs use. `tensor`
-works well together with `hessian_smoothness` in the construction method.
+**How to choose:** `mvs` is the default and what most configs use.
 
 ### 4.5 The curvature tube
 
@@ -559,9 +554,8 @@ compensates with opposite curvature right beside this thin strip. A number
 instead sets a fixed physical radius as a fraction of `mesh_scale`, giving a
 band that doesn't depend on the resolution.
 
-A **list** of radii polishes in stages (only for the `construction` and
-`ridges` polishes, and not with `lambda_stretch`): each stage runs the full
-`*_polish_maxiter` iterations with its radius, starting from the previous stage's
+A **list** of radii polishes in stages (only for the `ridges` polish): each
+stage runs the full `ridge_polish_maxiter` iterations with its radius, starting from the previous stage's
 result. The last radius is the one reported.
 
 **How to choose:** going straight to a wide tube makes the polish stall, but a
@@ -597,172 +591,13 @@ nodes), or only runs along its sides. Nodes are where edges with *different*
 targets meet, so a ring over the node makes them fight. `false` is usually the
 better choice.
 
-### 4.6 Route losses
-
-Optional loss terms that try to make the network's routes behave like geodesics
-of the surface. Both need a JSON network with routes and traffic, and both are
-off by default.
-
-| Parameter | Default | Used by |
-|---|---|---|
-| `lambda_geodesic` | `0.0` | all methods |
-| `geodesic_curve` | `"route"` | when `lambda_geodesic` > 0 |
-| `lambda_stretch` | `0.0` | `construction` / `ridges` polish only |
-| `stretch_refresh` | `100` | when `lambda_stretch` > 0 |
-| `stretch_smoothing` | `0.035` | when `lambda_stretch` > 0 |
-
-#### `lambda_geodesic` and `geodesic_curve`
-
-`lambda_geodesic` weighs the traffic-weighted bending energy ∫κ_g² ds of the
-routes on the surface: a curve with zero geodesic curvature is (locally) a
-geodesic. `geodesic_curve` chooses which curves:
-
-- `"route"`: a smooth (natural cubic spline) curve through each route's
-  waypoints;
-- `"link"`: the straight links that the routes use.
-
-**How to choose:** it lowers bending a lot, but in practice it does *not* make
-the drawn geodesics follow the routes, because a route can be locally straight
-and still not be the shortest path. Prefer geometry (narrow ridges, section
-4.8) over this loss.
-
-#### `lambda_stretch`, `stretch_refresh`, `stretch_smoothing`
-
-`lambda_stretch` weighs the route stretch loss, Σ w · (route length / geodesic
-length − 1)₊²: it penalizes routes that are longer than the shortest path
-between their endpoints, which is exactly the path collation draws. It is only
-supported in the polish of `construction` and `ridges` (not `lbfgs`, and not
-with a staged tube radius).
-
-- `stretch_refresh` is the number of polish iterations between recomputing the
-  competing shortest paths (the polish runs in rounds of this length).
-- `stretch_smoothing` is the width of a Gaussian blur, as a fraction of
-  `mesh_scale`, applied to the heights before measuring lengths.
-
-**How to choose:** the loss only had an effect at very large weights (about
-`1e4`), and then by etching grid-scale grooves; blurring the heights enough to
-remove the grooves also removed the gain. As with `lambda_geodesic`, narrow
-ridges work better.
-
-### 4.7 Construction method (`hessian_*`)
-
-Only used when `method` is `"construction"`. The construction assigns each edge a
-target Hessian (second-derivative matrix) whose determinant is the edge's
-curvature, and fits the heights to these targets by least squares. For gentle
-slopes, the Gaussian curvature is approximately the Hessian's determinant.
-
-| Parameter | Default |
-|---|---|
-| `hessian_anisotropy` | `1.0` |
-| `hessian_orientation` | `"hill"` |
-| `hessian_regularization` | `1e-3` |
-| `hessian_tube_radius` | `null` (≈ one mesh diagonal) |
-| `hessian_iterations` | `5` |
-| `hessian_slope_correction` | `false` |
-| `hessian_smoothness` | `0.0` |
-| `hessian_polish_maxiter` | `0` (no polish) |
-| `hessian_initialization` | `null` (flat) |
-| `hessian_boundary` | `"fixed"` |
-
-#### `hessian_anisotropy` (default `1.0`)
-
-The ratio of the curvature *along* an edge to the curvature *across* it, in the
-edge's initial target. `1` is isotropic: a round dome, or a symmetric saddle.
-Larger values give long ridges or valleys along the edge; smaller values give
-features that bend mostly across it. The determinant (and thus the curvature) is
-the same either way.
-
-**How to choose:** `1` is a good default, especially since the iterations below
-let each target re-adjust its aspect ratio anyway.
-
-#### `hessian_orientation` (default `"hill"`)
-
-With `"hill"`, positive curvature becomes a dome, and negative curvature a
-saddle that *rises* along the edge (a mountain pass). `"basin"` flips every
-target upside down (bowls, and saddles that dip along the edge). The curvature
-is the same; only the look changes.
-
-#### `hessian_regularization` (default `1e-3`)
-
-The weight of a penalty on the Hessian everywhere (relative to the total weight
-of all edge targets, which is 1). It keeps the surface flat away from the
-network.
-
-**How to choose:** small. Larger values make the surface flatter overall and
-fit the targets less well; much smaller values can let the areas between edges
-drift. Unlike `hessian_smoothness`, it also penalizes uniform curvature.
-
-#### `hessian_tube_radius` (default `null`)
-
-The radius of the tube around each edge in which the target Hessian is imposed,
-in **mesh units** (not a fraction of `mesh_scale`). `null` means the same
-one-diagonal width the loss uses by default.
-
-#### `hessian_iterations` (default `5`)
-
-Targets of edges that meet at a node usually can't all be met at once. Each
-iteration lets every target rotate and change its aspect ratio (keeping its
-determinant, i.e. its curvature) to agree with the current surface, then solves
-again.
-
-**How to choose:** `0` (pure targets) recovers only 40–55% of what L-BFGS
-achieves on the curvature loss; `5` recovers 76–98%, still in under a second.
-More rarely helps much.
-
-#### `hessian_slope_correction` (default `false`)
-
-The fit treats det(Hessian) as the Gaussian curvature, which only holds for
-gentle slopes; the true curvature is det(Hessian) / (1 + |∇z|²)². With this
-flag, each iteration asks for a larger determinant where the surface is steep,
-so steep surfaces still reach their targets. It has no effect with
-`hessian_iterations: 0`.
-
-**How to choose:** turn it on for larger `mesh_scale` (about 1 and up), where the
-uncorrected fit undershoots badly. It can run away on very steep surfaces (around
-`mesh_scale` 2.5–3 with strong reweighting), in which case the run stops with
-"slope correction diverged; use a smaller mesh scale".
-
-#### `hessian_smoothness` (default `0.0`)
-
-The weight of the `tensor` smoothness penalty, linearized so it stays a linear
-solve. It penalizes changes in curvature (but not uniform curvature).
-
-**How to choose:** about `1e-4 / mesh_scale²` cuts the smoothness loss 2–10×
-with no cost to the curvature fit (often improving it). Scale it as
-1/`mesh_scale²`.
-
-#### `hessian_polish_maxiter` (default `0`)
-
-After the construction, run this many L-BFGS iterations on the full loss. `0`
-means no polish, and `null` polishes until convergence.
-
-**How to choose:** a short polish (about 200 iterations, a few seconds) brings
-the result to roughly the level of a full L-BFGS run. Most of what it adds is
-smoothness, which the construction itself only partially accounts for.
-
-#### `hessian_initialization` (default `null`)
-
-The surface the construction starts from (and fits offsets to): `null` for flat,
-or `"sphere"` for the sphere cap of `initial_radius`. Seeds from
-`settings.initialization` are ignored by this method.
-
-#### `hessian_boundary` (default `"fixed"`)
-
-- `"fixed"`: the mesh boundary stays at its initial height. For gentle slopes,
-  the total curvature is then pinned by the boundary, so curvature added by one
-  edge must be balanced by opposite curvature elsewhere inside the mesh.
-- `"free"`: the boundary heights are solved for too, so curvature can be balanced
-  through the boundary instead.
-
-**How to choose:** `"free"` gives each edge's feature more freedom and fewer
-compensating artifacts between edges; `"fixed"` gives a tidier frame.
-
-### 4.8 Ridges method (`ridge_*`)
+### 4.6 Ridges method (`ridge_*`)
 
 Only used when `method` is `"ridges"`. Each node gets a height from the
 throughput of its links, and each edge becomes a raised ridge whose crest sags
 between its ends (negative curvature, a mountain pass on the ridge) or arches
-(positive curvature). The ridges are combined with a smooth maximum, so the
+(positive curvature). The ridges are combined with a smooth maximum (a p-norm
+with p = 8), so the
 surface stays above z = 0 and the higher ridge wins where they cross. The result
 is then smoothed and, normally, polished with L-BFGS.
 
@@ -770,14 +605,11 @@ is then smoothed and, normally, polished with L-BFGS.
 |---|---|---|
 | `ridge_width` | `0.3` | fraction of `mesh_scale` (half-width) |
 | `ridge_height_scale` | `0.05` | fraction of the half-width |
-| `ridge_height_base` | `0.25` | fraction of the full height |
 | `ridge_node_height` | `"max"` | `max`, `sum`, `mean` |
 | `ridge_height_transform` | `"linear"` | `linear`, `sqrt`, `log` |
 | `ridge_crest_height` | `"nodes"` | `nodes`, `edges` |
-| `ridge_blend_p` | `8.0` | |
 | `ridge_smoothing` | `0.035` | fraction of `mesh_scale` |
 | `ridge_polish_maxiter` | `0` | iterations |
-| `ridge_height_normalization` | `"batch"` | `batch`, `run` |
 | `ridge_height_reference` | `null` | filled in automatically |
 
 > **The polish is essential for this method.** The raw ridge surface fits the
@@ -812,15 +644,6 @@ raised by that factor to keep the same absolute height. For example, the
 geodesic-following runs used width `0.08` with height scale `10`–`12` at
 `mesh_scale` 4.
 
-#### `ridge_height_base` (default `0.25`)
-
-The height of a node with no throughput, as a fraction of the full height.
-Heights run linearly from this (no traffic) to 1 (the reference throughput).
-
-**How to choose:** it keeps idle parts of the network visibly above the plane.
-Lower values make throughput differences more dramatic; `0` lets idle nodes sit
-on the plane.
-
 #### `ridge_node_height` (default `"max"`)
 
 How a node's throughput is computed from its links' throughputs: the `max`, the
@@ -836,7 +659,8 @@ Applied to throughputs before normalizing: `linear`, `sqrt`, or `log`
 
 **How to choose:** `linear` when throughputs are of similar magnitude. `sqrt` or
 `log` when a few links carry most of the traffic and would otherwise flatten
-everything else to the base height.
+everything else to the base height (a quarter of the full height, for nodes
+with no throughput).
 
 #### `ridge_crest_height` (default `"nodes"`)
 
@@ -850,14 +674,6 @@ traffic: with `"nodes"`, a quiet link between two busy nodes is as high as a bus
 one, and geodesics have no reason to avoid it. `"edges"` with `"sqrt"`, width
 `0.08` and height scale 10–12 made geodesics switch paths when traffic
 rerouted.
-
-#### `ridge_blend_p` (default `8.0`)
-
-Ridges are combined as the p-norm (a smooth maximum) of their heights. Larger
-`p` approaches a hard maximum (sharp creases where ridges meet); smaller `p`
-blends them more, but makes overlapping ridges add up into higher ground.
-
-**How to choose:** the default is fine for most purposes.
 
 #### `ridge_smoothing` (default `0.035`)
 
@@ -878,27 +694,21 @@ note above: always polish.
 with a small `lambda_smooth`, 1000–6000 iterations. Staged tube radii multiply
 this by the number of stages.
 
-#### `ridge_height_normalization` and `ridge_height_reference`
+#### `ridge_height_reference`
 
-How node heights are normalized, i.e. which throughput maps to the full height:
+The node throughput that maps to the full height. It is **filled in
+automatically** before the runs start with the largest node throughput across
+the whole batch, so heights are comparable from one animation frame to the next
+(a frame with little traffic is genuinely lower). Don't set it yourself.
 
-- `"batch"` (default): the largest node throughput across the whole batch, so
-  heights are comparable from one animation frame to the next. A frame with
-  little traffic is genuinely lower.
-- `"run"`: each run's own largest throughput, so every frame uses the full
-  height range.
-
-`ridge_height_reference` is the resulting throughput value. With `"batch"`, it
-is **filled in automatically** before the runs start; you don't normally set it.
-
-### 4.9 Internal parameters
+### 4.7 Internal parameters
 
 | Parameter | Meaning |
 |---|---|
 | `index` | A unique counter per run, assigned automatically. Use it in `output_format` for unique directory names; don't set it yourself. |
 | `directory_output` | Each run's output directory, computed from the settings (section 3). |
 | `initialization_file_path` | Seed file for `lbfgs`, computed from `settings.initialization`. |
-| `ridge_height_reference` | Computed for `ridge_height_normalization: "batch"`. |
+| `ridge_height_reference` | The batch's largest node throughput, for `ridges`. |
 
 ---
 
@@ -940,8 +750,7 @@ follow routes). `height_scale: null` has the same effect on the scaling.
 
 With postprocessing, subtract the run's starting surface (its `initial` heights,
 e.g. the sphere cap for `lbfgs`) so you see only what the method added. For
-`construction` and `ridges` the starting surface is usually flat, so this changes
-little.
+`ridges` the starting surface is flat, so this changes nothing.
 
 #### `height_scale` (default `0.15`)
 
@@ -993,9 +802,8 @@ whether the surface encodes the routing: it shows where geodesics *want* to go.
 
 ### A quick look at a new dataset
 
-`method: "construction"`, `sides: 50`, `mesh_scale: 1`, defaults otherwise.
-Takes seconds. Add `hessian_polish_maxiter: 200` and `lambda_smooth: 0.005` for a
-smoother result.
+`method: "ridges"`, `sides: 40`–`50`, `mesh_scale: 1`, `ridge_polish_maxiter:
+200`, `lambda_smooth: 0.005`, defaults otherwise. Takes seconds per run.
 
 ### Throughput-ordered surfaces whose geodesics follow the routes
 
@@ -1030,8 +838,7 @@ thousand, `settings.initialization: "sequential"` for smooth animations.
 
 ### General rules of thumb
 
-- **Change `mesh_scale` and `lambda_smooth` (and `hessian_smoothness`)
-  together**, keeping `lambda_smooth × mesh_scale²` in mind.
+- **Change `mesh_scale` and `lambda_smooth` together**, keeping `lambda_smooth × mesh_scale²` in mind.
 - **Narrow features need resolution:** keep ridges and tubes several mesh cells
   wide.
 - **If curvature targets aren't met**, lower `lambda_smooth` and polish longer
@@ -1055,12 +862,10 @@ thousand, `settings.initialization: "sequential"` for smooth animations.
 | `order_by is not a valid parameter name` | `order_by` must be a parameter in `arguments_optimization`. |
 | `Config key "arguments" has been renamed ...` | Old config format; rename the key as the message says. |
 | `Unknown collation parameters: ...` | A typo, or an optimization parameter in `arguments_collation`. |
-| `The construction method does not support network_trim_radius` | Trimming is for `lbfgs` only. |
-| `lambda_stretch is supported only by the polish ...` | Don't combine `lambda_stretch` with `lbfgs`. |
-| `Staged curvature_tube_radius needs the construction or ridges polish, without lambda_stretch` | A list of tube radii only works for those polishes, and not with the stretch loss. |
+| `The ridges method does not support network_trim_radius` | Trimming is for `lbfgs` only. |
+| `Staged curvature_tube_radius needs the ridges polish` | A list of tube radii only works for the ridges polish. |
 | `curvature_tube_falloff needs one value per curvature_tube_radius stage` | Give a single falloff, or a list as long as the radius list. |
 | `The ridges method needs edge throughputs` | Use a JSON network with traffic, or a links CSV with a `throughput` column. |
-| `slope correction diverged; use a smaller mesh scale` | `hessian_slope_correction` ran away on a steep surface. Lower `mesh_scale` or the reweighting scale, or turn it off. |
 | Any numerical warning (e.g. division by zero) | `optimization.py` turns warnings into errors on purpose, so numerical problems stop the run instead of silently producing a bad surface. |
 
 Always run `python optimization.py <config> --dry-run` first: it checks the

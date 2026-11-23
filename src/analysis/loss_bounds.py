@@ -25,7 +25,8 @@ surface could remove.
 The bound is computed from the loss computer that produced the run
 (`pipeline.computer_from_output`, the last stage's tube), so it follows
 `curvature_tube_radius` and `curvature_tube_falloff`. Route losses
-(lambda_geodesic, lambda_stretch) are left out of `total`.
+(lambda_geodesic, lambda_stretch) of runs from before they were
+removed are left out of `total`.
 
 Run from `src/`:
 

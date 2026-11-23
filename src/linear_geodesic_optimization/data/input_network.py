@@ -1,4 +1,3 @@
-import collections
 import csv
 import itertools
 import json
@@ -10,8 +9,6 @@ import numpy as np
 from linear_geodesic_optimization.data import \
     clustering, \
     curvature, \
-    tomography, \
-    triangle_inequality_violations as tivs, \
     utility
 
 
@@ -182,21 +179,6 @@ def cluster_graph(graph, distance):
 
     return graph
 
-def remove_tivs(graph):
-    triangles = tivs.compute_triangles(graph)
-    goodnesses = tivs.compute_goodnesses(triangles)
-    violating_triangles = [
-        triangle
-        for triangle, goodness in goodnesses.items()
-        if goodness > 1.
-    ]
-    long_edges = tivs.get_long_edges(graph, violating_triangles)
-
-    for u, v in long_edges:
-        graph.remove_edge(u, v)
-
-    return graph
-
 def compute_ricci_curvatures(
     graph: nx.Graph,
     alpha: float=0.,
@@ -234,7 +216,7 @@ def compute_ricci_curvatures(
     else:
         # TODO: Do we want to allow the pairs parameter here?
         ricci_curvatures = curvature.compute_ricci_curvature(
-            graph, alpha=alpha, edge_weight_label=weight_label, use_augmented_graph=False
+            graph, alpha=alpha, edge_weight_label=weight_label
         )
     for (source, destination), ricci_curvature in ricci_curvatures.items():
         if 'ricciCurvature' in graph.edges[source, destination]:
@@ -249,11 +231,8 @@ def get_graph(
     *,
     epsilon=None,
     clustering_distance=None,
-    should_remove_tivs=False,
-    should_include_latencies=False,
     should_compute_curvatures=True,
     ricci_curvature_alpha=0.,
-    ricci_curvature_weight_label=None,
     ricci_curvature_reweight:typing.Literal[None, 'distribution', 'metric']=None,
     ricci_curvature_distribution_reweight_scale:float=2.,
     directed=False, symmetrize=False,
@@ -276,13 +255,6 @@ def get_graph(
             ],
             directed, symmetrize
         )
-    if should_include_latencies:
-        latencies = [
-            ((source_id, target_id), data['rtt'])
-            for source_id, target_id, data in graph.edges(data=True)
-        ]
-    if should_remove_tivs:
-        graph = remove_tivs(graph)
     if epsilon is not None:
         graph = threshold_graph(graph, epsilon)
     if clustering_distance is not None:
@@ -305,11 +277,14 @@ def get_graph(
                 if link['source_id'] != link['target_id']
             ]
     if should_compute_curvatures:
-        graph = compute_ricci_curvatures(graph, ricci_curvature_alpha, ricci_curvature_weight_label, routes, traffic, links, ricci_curvature_reweight, ricci_curvature_distribution_reweight_scale, force_optimal_transport)
-    if should_include_latencies:
-        return graph, latencies
-    else:
-        return graph
+        graph = compute_ricci_curvatures(
+            graph, ricci_curvature_alpha,
+            routes=routes, traffic=traffic, links=links,
+            reweight=ricci_curvature_reweight,
+            distribution_reweight_scale=ricci_curvature_distribution_reweight_scale,
+            force_optimal_transport=force_optimal_transport,
+        )
+    return graph
 
 def get_graph_from_csvs(
     path_probes,
@@ -317,17 +292,14 @@ def get_graph_from_csvs(
     *,
     epsilon=None,
     clustering_distance=None,
-    should_remove_tivs=False,
-    should_include_latencies=False,
     should_compute_curvatures=True,
     ricci_curvature_alpha=0.,
-    ricci_curvature_weight_label=None,
     directed=False,
     symmetrize=False,
     force_optimal_transport=False  # Unused, but kept for consistent interface
 ):
     """
-    Generate a NetworkX graph and optionally a list of latencies.
+    Generate a NetworkX graph.
 
     As input, take two CSV files (for nodes and edges), and a special
     cutoff parameter `epsilon` that determines when an edge should be
@@ -336,14 +308,6 @@ def get_graph_from_csvs(
     Additionally take a parameter for the clustering algorithm. The
     parameter is treated in meters (think roughly how closely two cities
     should be in order to be in the same cluster).
-
-    Also take in a flag determining whether triangle inequality
-    violations (TIVs) should be removed. This simply removes the edges
-    that contribute to a TIV in a conservative fashion (i.e., the edges
-    that are too long for any triangle in the graph).
-
-    Finally, take in a flag indicating whether to return latencies in
-    the format [((source_id, target_id), rtt), ...].
     """
     with open(path_probes) as file_probes, open(path_links) as file_links:
         probes = csv.DictReader(file_probes)
@@ -356,11 +320,8 @@ def get_graph_from_csvs(
             probes, links,
             epsilon=epsilon,
             clustering_distance=clustering_distance,
-            should_remove_tivs=should_remove_tivs,
-            should_include_latencies=should_include_latencies,
             should_compute_curvatures=should_compute_curvatures,
             ricci_curvature_alpha=ricci_curvature_alpha,
-            ricci_curvature_weight_label=ricci_curvature_weight_label,
             directed=directed, symmetrize=symmetrize,
             routes=routes, traffic=traffic_matrix, force_optimal_transport=force_optimal_transport
         )
@@ -370,11 +331,8 @@ def get_graph_from_json(
     *,
     epsilon=None,
     clustering_distance=None,
-    should_remove_tivs=False,
-    should_include_latencies=False,
     should_compute_curvatures=True,
     ricci_curvature_alpha=0.,
-    ricci_curvature_weight_label=None,
     ricci_curvature_reweight:typing.Literal[None, 'distribution', 'metric']=None,
     ricci_curvature_distribution_reweight_scale:float=2.,
     directed=False,
@@ -414,11 +372,8 @@ def get_graph_from_json(
         probes, list(links.values()),
         epsilon=epsilon,
         clustering_distance=clustering_distance,
-        should_remove_tivs=should_remove_tivs,
-        should_include_latencies=should_include_latencies,
         should_compute_curvatures=should_compute_curvatures,
         ricci_curvature_alpha=ricci_curvature_alpha,
-        ricci_curvature_weight_label=ricci_curvature_weight_label,
         ricci_curvature_reweight=ricci_curvature_reweight,
         ricci_curvature_distribution_reweight_scale=ricci_curvature_distribution_reweight_scale,
         directed=directed,
@@ -480,8 +435,6 @@ def get_network_data(
         for source_label, target_label in graph.edges
     ]
 
-    longitudes = [node['long'] for node in graph.nodes.values()]
-    latitudes = [node['long'] for node in graph.nodes.values()]
     if 'long_min' in graph.graph:
         coordiate_min = utility.mercator(
             graph.graph['long_min'], graph.graph['lat_min']

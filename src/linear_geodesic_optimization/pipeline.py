@@ -88,8 +88,7 @@ def computer_from_output(output, mesh):
     """
     Rebuild the loss computer (lambda_curvature * L_curvature +
     lambda_smooth * L_smooth, with the last stage's tube) that produced
-    an output.json. Route losses (lambda_geodesic, lambda_stretch) are
-    left out.
+    an output.json.
     """
     parameters = output['parameters']
     sides = parameters['width']
@@ -162,11 +161,6 @@ def base_parameters(
     lambda_curvature,
     lambda_smooth,
     smooth_loss_type,
-    lambda_geodesic=0.,
-    geodesic_curve='route',
-    lambda_stretch=0.,
-    stretch_refresh=100,
-    stretch_smoothing=0.035,
     curvature_tube_radius=None,
     curvature_tube_falloff=0.,
     curvature_tube_falloff_weight=False,
@@ -192,11 +186,6 @@ def base_parameters(
         'lambda_curvature': float(lambda_curvature),
         'lambda_smooth': float(lambda_smooth),
         'smooth_loss_type': smooth_loss_type,
-        'lambda_geodesic': float(lambda_geodesic),
-        'geodesic_curve': geodesic_curve,
-        'lambda_stretch': float(lambda_stretch),
-        'stretch_refresh': int(stretch_refresh),
-        'stretch_smoothing': float(stretch_smoothing),
         'curvature_tube_falloff': list(curvature_tube_falloff) if isinstance(curvature_tube_falloff, (list, tuple)) else float(curvature_tube_falloff),
         'curvature_tube_falloff_weight': bool(curvature_tube_falloff_weight),
         'curvature_tube_falloff_ends': bool(curvature_tube_falloff_ends),

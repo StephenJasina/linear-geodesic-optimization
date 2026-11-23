@@ -7,7 +7,7 @@ pytest.importorskip('potpourri3d')
 
 from linear_geodesic_optimization import geodesic_nudge as gn
 from linear_geodesic_optimization.mesh.rectangle import Mesh
-from linear_geodesic_optimization.route_stretch import RouteStretch
+from linear_geodesic_optimization.route_geodesics import RouteGeodesicTracer
 
 
 def lateral_offsets(points, normals, curve):
@@ -36,7 +36,7 @@ def test_predicted_shift_matches_retraced_geodesic():
     mesh, xy, z = bump_surface(sides)
     route = np.array([[0.2, 0.5], [0.8, 0.5]])
     spacing = 0.5 / (sides - 1)
-    tracer = RouteStretch(mesh, [route], np.array([1.]), spacing)
+    tracer = RouteGeodesicTracer(mesh, [route])
     tracer.refresh(z)
     linearization = gn.RouteLinearization(
         mesh, z, tracer.competitors[0], route, 1., spacing, 1 / (sides - 1)
@@ -61,7 +61,7 @@ def test_offset_gradient_matches_directional_difference():
     mesh, xy, z = bump_surface(sides)
     route = np.array([[0.2, 0.5], [0.5, 0.6], [0.8, 0.5]])
     spacing = 0.5 / (sides - 1)
-    tracer = RouteStretch(mesh, [route], np.array([1.]), spacing)
+    tracer = RouteGeodesicTracer(mesh, [route])
     tracer.refresh(z)
     linearization = gn.RouteLinearization(
         mesh, z, tracer.competitors[0], route, 1., spacing, 1 / (sides - 1)

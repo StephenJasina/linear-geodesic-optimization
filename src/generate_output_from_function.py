@@ -2,7 +2,6 @@ import json
 import pathlib
 
 import networkx as nx
-import numpy as np
 
 from linear_geodesic_optimization.data import input_network
 from linear_geodesic_optimization.mesh.rectangle import Mesh as RectangleMesh

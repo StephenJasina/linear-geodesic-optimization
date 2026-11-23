@@ -1,12 +1,9 @@
 import argparse
-import csv
 import collections
 import os
 import sys
-import typing
 
 import matplotlib.pyplot as plt
-import networkx as nx
 
 sys.path.append(os.path.join('..', 'src'))
 from linear_geodesic_optimization.data \
@@ -101,7 +98,8 @@ if __name__ == '__main__':
     for i in range(0, len(thresholds), len(thresholds) // 100):
         threshold = thresholds[i]
         graph = input_network.get_graph_from_csvs(
-            probes_filename, latencies_filename, threshold, 500000
+            probes_filename, latencies_filename,
+            epsilon=threshold, clustering_distance=500000
         )
 
         triangles = tivs.compute_triangles(graph)

@@ -47,11 +47,6 @@ def base_defaults() -> dict[str, typing.Any]:
         'lambda_curvature': 1.,
         'lambda_smooth': 0.,
         'smooth_loss_type': 'mvs',
-        'lambda_geodesic': 0.,  # Weight of the routes' bending energy (geodesic curvature)
-        'geodesic_curve': 'route',  # Or 'link': bend the straight links instead of route splines
-        'lambda_stretch': 0.,  # Weight of the route stretch loss (routes longer than geodesics); polish only
-        'stretch_refresh': 100,  # Polish iterations between recomputing the competing geodesics
-        'stretch_smoothing': 0.035,
         # Radius of the curvature loss's tube around each edge, as a
         # fraction of mesh_scale (None: just over one mesh diagonal)
         'curvature_tube_radius': None,
@@ -62,40 +57,26 @@ def base_defaults() -> dict[str, typing.Any]:
         'curvature_tube_falloff_weight': False,
         # Whether the falloff ring also wraps around the edge's ends (over
         # the nodes) or only runs along its sides
-        'curvature_tube_falloff_ends': True,  # Gaussian blur width for the stretch lengths, as a fraction of mesh_scale
+        'curvature_tube_falloff_ends': True,
         'initial_radius': None,  # None is an infinite radius (flat)
         'sides': 50,
         'mesh_scale': 1.,
         'coordinates_scale': 0.8,
         'network_trim_radius': None,
-        'method': 'construction',  # Or 'ridges' or 'lbfgs'
+        'method': 'lbfgs',  # Or 'ridges'
         'backend': 'torch',  # Or 'legacy'
         'maxiter': None,  # Used only when method is 'lbfgs'
-        'initialization_file_path': None,  # Ignored when method is 'construction'
-        # Parameters used only when method is 'construction'
-        'hessian_anisotropy': 1.,
-        'hessian_orientation': 'hill',
-        'hessian_regularization': 1e-3,
-        'hessian_tube_radius': None,
-        'hessian_iterations': 5,
-        'hessian_slope_correction': False,
-        'hessian_smoothness': 0.,
-        'hessian_polish_maxiter': 0,
-        'hessian_initialization': None,
-        'hessian_boundary': 'fixed',
+        'initialization_file_path': None,  # Ignored when method is 'ridges'
         # Parameters used only when method is 'ridges'
         'ridge_width': 0.3,  # Half-width, as a fraction of mesh_scale
         'ridge_height_scale': 0.05,  # Maximum node height, as a fraction of the half-width
-        'ridge_height_base': 0.25,  # Height fraction for nodes with no throughput
         'ridge_node_height': 'max',  # Or 'sum' or 'mean' of incident throughputs
         'ridge_height_transform': 'linear',  # Or 'sqrt' or 'log'
-        'ridge_blend_p': 8.,  # Sharpness of the smooth max combining ridges
         'ridge_smoothing': 0.035,  # Gaussian smoothing width, as a fraction of mesh_scale
         'ridge_polish_maxiter': 0,
-        # 'batch' normalizes node heights by the largest node throughput
-        # across the batch (filled into ridge_height_reference by
-        # optimization.py), 'run' by each run's own
-        'ridge_height_normalization': 'batch',
+        # Internal: the largest node throughput across the batch, which
+        # optimization.py fills in so node heights are comparable
+        # across an animation
         'ridge_height_reference': None,
         # 'nodes': crests run between node heights; 'edges': each crest is
         # at its edge's own (throughput) height

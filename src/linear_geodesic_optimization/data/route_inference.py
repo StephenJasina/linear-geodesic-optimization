@@ -34,15 +34,6 @@ def compute_rtts_from_inferred_routes(graph: nx.Graph, link_latencies: dict[tupl
         for (source, destination), route in routes.items()
     }
 
-def compute_rtts_from_inferred_routes(graph: nx.Graph, link_latencies: dict[tuple[int, int], float], routes: dict[tuple[int, int], list[int]]) -> dict[tuple[int, int], float]:
-    return {
-        (source, destination): sum(
-            link_latencies[min(node_a, node_b), max(node_a, node_b)]
-            for node_a, node_b in itertools.pairwise(route)
-        )
-        for (source, destination), route in routes.items()
-    }
-
 def infer_routes(graph: nx.Graph, rtts: dict[tuple[int, int], float], max_iter: typing.Optional[int] = None, all_pairs: bool = False, verbose: bool = False) -> dict[tuple[int, int], list[int]]:
     def estimate_link_latencies(routes: dict[tuple[int, int], list[int]]) -> dict[tuple[int, int], float]:
         """

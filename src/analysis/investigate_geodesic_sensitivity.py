@@ -190,7 +190,7 @@ def main():
     args = parser.parse_args()
     config_file = pathlib.PurePath(args.config_file)
 
-    arguments, settings, defaults = driver.load_config(config_file)
+    arguments, _, settings, defaults = driver.load_config(config_file)
     output_format = driver.get_output_format(settings, defaults)
     driver.assign_output_directories(
         arguments, settings, output_format, existence_check='must_exist'

@@ -3,8 +3,6 @@ import itertools
 import json
 import os
 import pathlib
-import sys
-import typing
 
 import matplotlib as mpl
 import networkx as nx

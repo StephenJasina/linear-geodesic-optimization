@@ -1,5 +1,4 @@
 import argparse
-import itertools
 import sys
 
 import matplotlib.pyplot as plt

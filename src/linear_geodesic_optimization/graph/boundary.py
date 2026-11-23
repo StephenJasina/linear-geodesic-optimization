@@ -7,7 +7,6 @@ around networks.
 
 import collections
 import itertools
-import math
 import typing
 
 import numpy as np
@@ -57,7 +56,6 @@ def get_connected_components(
     ]
 
     return components
-
 
 def compute_convex_hull(
     points: npt.NDArray[np.float64],
@@ -120,7 +118,6 @@ def compute_convex_hull(
 
     return convex_hull
 
-
 def compute_connected_convex_hulls(
     points: npt.NDArray[np.float64],
     edges: typing.List[typing.Tuple[int, int]]
@@ -142,7 +139,6 @@ def compute_connected_convex_hulls(
         for convex_hull in (compute_convex_hull(points, component),)
         if len(convex_hull) > 1
     ]
-
 
 def is_in_convex_hull(
     point: npt.NDArray[np.float64],
@@ -172,7 +168,6 @@ def is_in_convex_hull(
 
     return np.all(crosses >= 0) or np.all(crosses <= 0)
 
-
 def project_to_line_segment(
     point: npt.NDArray[np.float64],
     left: npt.NDArray[np.float64],
@@ -190,7 +185,6 @@ def project_to_line_segment(
         return np.array(left)
     else:
         return np.array(right)
-
 
 def distance_to_convex_hulls(
     point: npt.NDArray[np.float64],
@@ -249,7 +243,6 @@ def is_in_interior_of_polygons(
                     # If the point is on the boundary, then it is in the
                     # interior
                     return True
-
 
         # Now count the edge crossings
         for u, v in itertools.islice(itertools.pairwise(itertools.cycle(polygon)), len(polygon)):

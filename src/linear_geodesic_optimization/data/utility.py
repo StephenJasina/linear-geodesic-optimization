@@ -53,13 +53,6 @@ def get_sphere_point(latlong):
         np.sin(latlong[0])
     ])
 
-def get_latlong(p):
-    """Convert Cartesian coordinates to spherical coordinates."""
-    return (
-        np.arcsin(p[2]) * 180. / np.pi,
-        np.arctan2(p[1], p[0]) * 180. / np.pi
-    )
-
 def get_spherical_distance(a, b):
     """Find the distance on the unit sphere between two unit vectors."""
     # The value of (a @ b) is clamped between -1 and 1 to avoid issues

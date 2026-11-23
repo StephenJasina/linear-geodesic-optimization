@@ -6,7 +6,7 @@ Each outer iteration
 1. traces the current geodesic of every route the way collation.py
    draws it (a Dijkstra trace through the route's waypoints, tightened
    by `potpourri3d`'s edge-flip solver, which frees it from the
-   waypoints; see `route_stretch.RouteStretch.refresh`),
+   waypoints; see `route_geodesics.RouteGeodesicTracer.refresh`),
 2. measures, at samples along each geodesic, its signed sideways offset
    from the route, plus the offset of each intermediate waypoint from
    the geodesic,
@@ -45,9 +45,8 @@ import scipy.optimize
 import scipy.sparse
 
 from linear_geodesic_optimization import geodesic_curvature as gc
-from linear_geodesic_optimization import pipeline
 from linear_geodesic_optimization.mesh.rectangle import Mesh
-from linear_geodesic_optimization.route_stretch import RouteStretch, gaussian_blur_matrix
+from linear_geodesic_optimization.route_geodesics import RouteGeodesicTracer, gaussian_blur_matrix
 
 
 def resample(points: npt.NDArray[np.float64], spacing: float) -> npt.NDArray[np.float64]:
@@ -177,7 +176,6 @@ class RouteLinearization:
                 break
             except np.linalg.LinAlgError:
                 shift = max(2 * shift, 1e-6 * np.abs(diagonal).max())
-        self.hessian_shift = shift
 
         # Mixed derivatives of the segment slopes dl/du with respect to
         # the per-sample quantities e = h_b - h_a, h_n,a and h_n,b, chained
@@ -255,7 +253,7 @@ def routes_from_output(output, network_vertices):
     traffic.
     """
     curves, weights = gc.route_curves(
-        output['network'], output['routes'], output['traffic'], 'route'
+        output['network'], output['routes'], output['traffic']
     )
     return [np.asarray(network_vertices)[list(curve)][:, :2] for curve in curves], weights
 
@@ -305,7 +303,7 @@ class GeodesicNudge:
         self.trust_min = trust_min
         self.inner_maxiter = inner_maxiter
         self.max_rejections = max_rejections
-        self.tracer = RouteStretch(mesh, self.routes, self.weights, self.spacing)
+        self.tracer = RouteGeodesicTracer(mesh, self.routes)
 
     def trace(self, z) -> typing.List[npt.NDArray[np.float64]]:
         """Return the geodesic of each route on the surface with heights `z`."""

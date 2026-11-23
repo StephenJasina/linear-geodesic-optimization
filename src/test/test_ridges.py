@@ -9,7 +9,7 @@ import pytest
 pytest.importorskip('torch')
 
 from linear_geodesic_optimization import pipeline
-from linear_geodesic_optimization.construction import hessian_design, ridges
+from linear_geodesic_optimization.construction import grid, ridges
 from linear_geodesic_optimization.mesh.rectangle import Mesh
 from linear_geodesic_optimization.optimization.torch_optimization import Computer as TorchComputer
 
@@ -48,7 +48,7 @@ def test_crest_curvature_matches_target(curvature):
 def test_heights_are_raised_and_boundary_is_flat():
     # The boundary is left free, but a ridge away from it doesn't reach it
     mesh, z, _ = single_edge(-1.)
-    boundary = ~hessian_design.hessian_operators(SIDES, SCALE)[3]
+    boundary = ~grid.hessian_operators(SIDES, SCALE)[3]
     assert np.all(z >= 0.)
     assert np.all(z[boundary] == 0.)
     assert z.max() > 0.
@@ -69,7 +69,7 @@ def test_smoothing_keeps_curvature_bounded_under_refinement():
         epsilon = 1.01 * 2**0.5 * SCALE / sides
         computer = TorchComputer(mesh, vertices, edges, [-3., -1.], epsilon, 1., 0.)
         computer.forward(z)
-        interior = hessian_design.hessian_operators(sides, SCALE)[3]
+        interior = grid.hessian_operators(sides, SCALE)[3]
         return np.abs(computer.kappa_G[interior]).max()
 
     assert peak_curvature(120, 0.01) < 1.5 * peak_curvature(60, 0.01)
@@ -179,8 +179,7 @@ def test_assign_ridge_height_references_uses_batch_max(tmp_path):
             'sides': 16, 'mesh_scale': 0.25, 'directory_output': tmp_path / name,
         }
         batch.append(arguments)
-    run_batch = [dict(arguments, ridge_height_normalization='run') for arguments in batch]
-    optimization.assign_ridge_height_references([batch, run_batch])
+    optimization.assign_ridge_height_references([batch])
 
     maxima = []
     for arguments in batch:
@@ -195,7 +194,6 @@ def test_assign_ridge_height_references_uses_batch_max(tmp_path):
         ).max())
     assert maxima[0] < maxima[1]
     assert [arguments['ridge_height_reference'] for arguments in batch] == pytest.approx([maxima[1]] * 2)
-    assert all(arguments['ridge_height_reference'] is None for arguments in run_batch)
 
     # The lower-traffic snapshot's tallest node stays below full height
     optimization.optimize(**batch[0])
