@@ -41,9 +41,9 @@ const LIGHT_HEMISPHERE_INTENSITY = 0.5;
 const LIGHT_KEY_AZIMUTH = -3. * Math.PI / 4.;
 const LIGHT_KEY_ELEVATION = 40. * Math.PI / 180.;
 
-// Globals tracking the world map
-let mapCenter = [0.0, 0.0];
-let mapZoomFactor = 1.6;
+// World map view of a tab without an animation
+const MAP_CENTER_DEFAULT = [0.0, 0.0];
+const MAP_ZOOM_FACTOR_DEFAULT = 1.6;
 
 let canvasResolution = 1000;
 
@@ -52,46 +52,23 @@ let planeSideLength = 20.;
 
 let spacingBetweenPlanes = 0.45;
 
-// Number of points per side
-let divisions = 5;
+// Number of points per side of a tab without an animation
+const DIVISIONS_DEFAULT = 5;
 
-// Globals tracking the manifold shape across time
-let times = null;
-let heights = null;
-let curvatures = null;
-let curvaturesEWMA = null;
-let networkVertices = null;
-let networkEdges = null;
-let networkEdgesAll = null;
-let networkEdgesAdded = null;
-let networkEdgesRemoved = null;
-let geodesics = null;
-let edgeColors = null;
-let traffic = null;
-let trafficMax = 0.;
-let trafficPaths = null;
-let hasValidTraffic = false;
-
-// The unprocessed surface, if the animation has one (null otherwise)
-let heightsOriginal = null;
-let geodesicsOriginal = null;
-// Hop coordinates of the route of each geodesic, the routes and the
-// geodesics resampled onto their canonical grids (filled lazily per
-// frame), and the index of the route between each pair of nodes. All are
-// null if the animation doesn't carry routes.
-let routeHops = null;
-let routesCanonical = null;
-let geodesicsCanonical = null;
-let geodesicsOriginalCanonical = null;
-let trafficRouteIndex = null;
-let trafficPathsOriginal = null;
-
-// Globals tracking the animation state
+// Globals tracking the animation state. The slider, and so the time, is
+// shared by every tab.
 let isPlaying = false;
 let timeInitial = null;
 let dateTimeInitial = null;
 let animationDuration = null;
-let currentNetworkIndex = null;
+// Multiplier on the playback speed (1 plays each frame in 2 seconds)
+let playbackSpeed = 1.;
+// Whether the slider runs from 0 to 1 across each tab's own time range
+// (true), or through absolute time (false)
+let normalizeTime = false;
+
+// Dataset and frame the outage list currently shows
+let outageListDataset = null;
 let outageListIndex = null;
 
 // Scene setup
@@ -162,37 +139,67 @@ divDropOutput.addEventListener("drop", dropOutput, false);
 
 let rangeAnimation = document.getElementById("range-animation");
 /**
- * The slider's time as a number (the slider stores it as a string).
+ * The slider's value as a number (the slider stores it as a string). This is
+ * an absolute time, or a fraction of each tab's time range if the time is
+ * normalized.
  */
 function getCurrentTime() {
 	return parseFloat(rangeAnimation.value);
 }
 /**
+ * The time a tab shows (null if it has no animation).
+ */
+function getTabTime(options) {
+	let dataset = options.dataset;
+	if (dataset === null) {
+		return null;
+	}
+	let times = dataset.times;
+	if (times.length == 1) {
+		return times[0];
+	}
+	if (normalizeTime) {
+		return times[0] + getCurrentTime() * (times[times.length - 1] - times[0]);
+	}
+	return getCurrentTime();
+}
+/**
+ * The (fractional) frame a tab shows (null if it has no animation).
+ */
+function getTabNetworkIndex(options) {
+	if (options.dataset === null) {
+		return null;
+	}
+	let { index, lambda } = locateTime(getTabTime(options), options.dataset.times);
+	return index + lambda;
+}
+/**
  * The heights, geodesics, and traffic paths a tab shows: the original
- * (unprocessed) surface's if the tab asks for it and the animation has one,
+ * (unprocessed) surface's if the tab asks for it and its animation has one,
  * and the default surface's otherwise.
  */
 function useOriginal(options) {
-	return options.useOriginal && heightsOriginal !== null;
+	return options.useOriginal && options.dataset !== null && options.dataset.heightsOriginal !== null;
 }
 function getTabHeights(options) {
-	return useOriginal(options) ? heightsOriginal : heights;
+	return useOriginal(options) ? options.dataset.heightsOriginal : options.dataset.heights;
 }
 function getTabGeodesics(options) {
-	return useOriginal(options) ? geodesicsOriginal : geodesics;
+	return useOriginal(options) ? options.dataset.geodesicsOriginal : options.dataset.geodesics;
 }
 function getTabTrafficPaths(options) {
-	return useOriginal(options) ? trafficPathsOriginal : trafficPaths;
+	return useOriginal(options) ? options.dataset.trafficPathsOriginal : options.dataset.trafficPaths;
 }
 /**
  * The geodesics of frame `frame`, resampled onto their routes' canonical
  * grids (`null` for empty geodesics or degenerate routes).
  */
 function getTabGeodesicsCanonical(options, frame) {
-	let cache = useOriginal(options) ? geodesicsOriginalCanonical : geodesicsCanonical;
+	let dataset = options.dataset;
+	let cache = useOriginal(options) ? dataset.geodesicsOriginalCanonical : dataset.geodesicsCanonical;
 	if (cache[frame] == null) {
 		let geodesicsFrame = getTabGeodesics(options)[frame];
-		cache[frame] = routeHops.map((hops, k) =>
+		cache[frame] = dataset.routeHops.map((hops, k) =>
 			hops === null || k >= geodesicsFrame.length ? null : canonicalizeGeodesic(geodesicsFrame[k], hops)
 		);
 	}
@@ -204,12 +211,13 @@ function getTabGeodesicsCanonical(options, frame) {
  * tab's magnetism. Return an empty path if there is nothing to draw.
  */
 function getInterpolatedGeodesic(options, k, networkIndex) {
-	let frameLast = times.length - 1;
+	let dataset = options.dataset;
+	let frameLast = dataset.times.length - 1;
 	let frame = Math.min(Math.max(Math.floor(networkIndex), 0), frameLast);
 	let frameNext = Math.min(frame + 1, frameLast);
 	let lambda = Math.min(Math.max(networkIndex - frame, 0.), 1.);
 
-	if (routeHops[k] === null) {
+	if (dataset.routeHops[k] === null) {
 		// No canonical grid, so fall back to the nearest keyframe
 		let geodesicsFrame = getTabGeodesics(options)[Math.round(networkIndex)];
 		return k < geodesicsFrame.length ? geodesicsFrame[k] : [];
@@ -227,66 +235,130 @@ function getInterpolatedGeodesic(options, k, networkIndex) {
 	if (path === null) {
 		return [];
 	}
-	return blendPolylines(path, routesCanonical[k], options.magnetize);
+	return blendPolylines(path, dataset.routesCanonical[k], options.magnetize);
+}
+
+function getCurrentTab() {
+	return elementsByTab[indexTabCurrent];
+}
+function markCanvasesForUpdate() {
+	for (let i = 0; i < elementsByTab.length; ++i) {
+		elementsByTab[i].canvasNeedsUpdate = true;
+	}
 }
 
 let checkboxShowHeights = document.getElementById("show-heights");
+function setTabHeights(options) {
+	if (options.dataset !== null && options.showHeights) {
+		setPlaneHeightsWithInterpolation(options.plane, getTabHeights(options), getTabTime(options), options.dataset.times);
+	} else {
+		resetPlaneHeights(options.plane);
+	}
+}
 function setHeights() {
 	for (let i = 0; i < elementsByTab.length; ++i) {
-		let options = elementsByTab[i];
-		if (heights != null && options.showHeights) {
-			setPlaneHeightsWithInterpolation(options.plane, getTabHeights(options), getCurrentTime(), times);
-		} else {
-			resetPlaneHeights(options.plane);
-		}
+		setTabHeights(elementsByTab[i]);
 	}
+}
+let spanTime = document.getElementById("span-time");
+/**
+ * Show the current tab's time and its nearest keyframe (counting from 1),
+ * which is the one whose graph is drawn.
+ */
+function updateTimeLabel() {
+	let options = getCurrentTab();
+	if (options.dataset === null) {
+		spanTime.innerText = "";
+		return;
+	}
+
+	let times = options.dataset.times;
+	let n = times.length;
+	let timeFirst = times[0];
+	let timeLast = times[n - 1];
+	// The tab holds its first or last frame outside of its time range
+	let time = Math.min(Math.max(getTabTime(options), timeFirst), timeLast);
+	// Resolve about a hundredth of the spacing between keyframes
+	let digits = 2;
+	if (timeLast > timeFirst) {
+		digits = 2 - Math.floor(Math.log10((timeLast - timeFirst) / (n - 1)));
+		digits = Math.min(Math.max(digits, 0), 10);
+	}
+	let keyframe = Math.round(getTabNetworkIndex(options)) + 1;
+	spanTime.innerText = `Keyframe ${keyframe}/${n}, time ${time.toFixed(digits)}`;
+}
+/**
+ * Refresh the parts of the GUI that follow the current tab's time.
+ */
+function updateTimeDisplays() {
+	updateTimeLabel();
+	updateOutages();
+	updateTrafficTable();
 }
 rangeAnimation.oninput = function() {
 	timeInitial = getCurrentTime();
 	dateTimeInitial = Date.now() / 1000;
-	updateCurrentNetworkIndex();
 	setHeights();
-
-	for (let i = 0; i < elementsByTab.length; ++i) {
-		elementsByTab[i].canvasNeedsUpdate = true;
-	}
-
-	updateTrafficTable(currentNetworkIndex);
+	markCanvasesForUpdate();
+	updateTimeDisplays();
 }
 checkboxShowHeights.onchange = function() {
-	elementsByTab[indexTabCurrent].showHeights = checkboxShowHeights.checked;
-	setHeights();
+	getCurrentTab().showHeights = checkboxShowHeights.checked;
+	setTabHeights(getCurrentTab());
 }
+
+let checkboxNormalizeTime = document.getElementById("normalize-time");
+checkboxNormalizeTime.onchange = function() {
+	// Keep the slider at the same relative position
+	let min = parseFloat(rangeAnimation.min);
+	let max = parseFloat(rangeAnimation.max);
+	let fraction = max > min ? (getCurrentTime() - min) / (max - min) : 0.;
+	normalizeTime = checkboxNormalizeTime.checked;
+	updateSliderRange(fraction);
+	rangeAnimation.dispatchEvent(new Event("input"));
+}
+
+let rangeSpeed = document.getElementById("range-speed");
+let spanSpeed = document.getElementById("span-speed");
+rangeSpeed.oninput = function() {
+	// The slider is on a log2 scale
+	playbackSpeed = Math.pow(2., parseFloat(rangeSpeed.value));
+	spanSpeed.innerText = (playbackSpeed < 1. ? playbackSpeed.toPrecision(2) : String(Math.round(playbackSpeed * 100) / 100)) + "×";
+	// Restart the clock from the current time so the animation doesn't jump
+	if (isPlaying) {
+		timeInitial = getCurrentTime();
+		dateTimeInitial = Date.now() / 1000;
+	}
+}
+rangeSpeed.dispatchEvent(new Event("input"));
 
 let spanShowOriginal = document.getElementById("span-show-original");
 let checkboxShowOriginal = document.getElementById("show-original");
 checkboxShowOriginal.onchange = function() {
-	elementsByTab[indexTabCurrent].useOriginal = checkboxShowOriginal.checked;
-	setHeights();
-	updateHatching(elementsByTab[indexTabCurrent]);
-	elementsByTab[indexTabCurrent].canvasNeedsUpdate = true;
-	if (checkboxShowWeightArcs.checked) {
-		checkboxShowWeightArcs.dispatchEvent(new Event("change"));
-	}
+	getCurrentTab().useOriginal = checkboxShowOriginal.checked;
+	setTabHeights(getCurrentTab());
+	updateHatching(getCurrentTab());
+	getCurrentTab().canvasNeedsUpdate = true;
+	drawWeightArcs();
 }
 
 let checkboxShowCurvatureChanges = document.getElementById("show-curvature-changes");
 checkboxShowCurvatureChanges.onchange = function() {
-	elementsByTab[indexTabCurrent].showCurvatureChanges = checkboxShowCurvatureChanges.checked;
-	elementsByTab[indexTabCurrent].canvasNeedsUpdate = true;
+	getCurrentTab().showCurvatureChanges = checkboxShowCurvatureChanges.checked;
+	getCurrentTab().canvasNeedsUpdate = true;
 }
 
 let checkboxShowMap = document.getElementById("show-map");
 checkboxShowMap.onchange = function() {
-	elementsByTab[indexTabCurrent].showMap = checkboxShowMap.checked;
-	setCanvasResolution(elementsByTab[indexTabCurrent]);
-	elementsByTab[indexTabCurrent].canvasNeedsUpdate = true;
+	getCurrentTab().showMap = checkboxShowMap.checked;
+	setCanvasResolution(getCurrentTab());
+	getCurrentTab().canvasNeedsUpdate = true;
 }
 
 let checkboxShowGraph = document.getElementById("show-graph");
 checkboxShowGraph.onchange = function() {
-	elementsByTab[indexTabCurrent].showGraph = checkboxShowGraph.checked;
-	elementsByTab[indexTabCurrent].canvasNeedsUpdate = true;
+	getCurrentTab().showGraph = checkboxShowGraph.checked;
+	getCurrentTab().canvasNeedsUpdate = true;
 }
 
 let checkboxShowOutages = document.getElementById("show-outages");
@@ -305,75 +377,88 @@ checkboxShowOutages.onchange = function() {
 		divOutages.style.display = "none";
 	}
 
-	elementsByTab[indexTabCurrent].showOutages = checkboxShowOutages.checked;
-	elementsByTab[indexTabCurrent].canvasNeedsUpdate = true;
+	getCurrentTab().showOutages = checkboxShowOutages.checked;
+	getCurrentTab().canvasNeedsUpdate = true;
 }
 
 let checkboxShowHoveringGraph = document.getElementById("show-hover-graph");
-checkboxShowHoveringGraph.onchange = function() {
-	if (checkboxShowHoveringGraph.checked) {
-		if (times != null) {
-			drawHoveringGraph(
-				scene, hoverGraphObjects, networkVertices,
-				networkEdges[Math.round(currentNetworkIndex)], planeSideLength
-			);
-		}
+/**
+ * Draw (or clear) the hovering graph of the current tab's animation.
+ */
+function drawHoverGraph() {
+	let options = getCurrentTab();
+	if (checkboxShowHoveringGraph.checked && options.dataset !== null) {
+		drawHoveringGraph(
+			scene, hoverGraphObjects, options.dataset.vertices,
+			options.dataset.edges[Math.round(getTabNetworkIndex(options))], planeSideLength
+		);
 	} else {
 		clearHoveringGraph(scene, hoverGraphObjects);
 	}
-	elementsByTab[indexTabCurrent].showHoveringGraph = checkboxShowHoveringGraph.checked;
+}
+checkboxShowHoveringGraph.onchange = function() {
+	drawHoverGraph();
+	getCurrentTab().showHoveringGraph = checkboxShowHoveringGraph.checked;
 }
 
 let checkboxShowWeightArcs = document.getElementById("show-weight-arcs");
-checkboxShowWeightArcs.onchange = function() {
-	if (checkboxShowWeightArcs.checked) {
-		if (times != null) {
-			drawHoverArcs(
-				scene, hoverArcObjects, networkVertices, networkEdges,
-				getCurrentTime(), times, getTabHeights(elementsByTab[indexTabCurrent]), planeSideLength
-			);
-		}
+/**
+ * Draw (or clear) the weight arcs of the current tab's animation.
+ */
+function drawWeightArcs() {
+	let options = getCurrentTab();
+	if (checkboxShowWeightArcs.checked && options.dataset !== null) {
+		drawHoverArcs(
+			scene, hoverArcObjects, options.dataset.vertices, options.dataset.edges,
+			getTabTime(options), options.dataset.times, getTabHeights(options), planeSideLength
+		);
 	} else {
 		clearHoverArcs(scene, hoverArcObjects);
 	}
-	elementsByTab[indexTabCurrent].showWeightArcs = checkboxShowWeightArcs.checked;
+}
+checkboxShowWeightArcs.onchange = function() {
+	drawWeightArcs();
+	getCurrentTab().showWeightArcs = checkboxShowWeightArcs.checked;
 }
 
 let checkboxShowGeodesics = document.getElementById("show-geodesics");
 checkboxShowGeodesics.onchange = function() {
-	elementsByTab[indexTabCurrent].showGeodesics = checkboxShowGeodesics.checked;
-	elementsByTab[indexTabCurrent].canvasNeedsUpdate = true;
+	getCurrentTab().showGeodesics = checkboxShowGeodesics.checked;
+	getCurrentTab().canvasNeedsUpdate = true;
 }
 
 let rangeMagnetize = document.getElementById("range-magnetize");
 rangeMagnetize.oninput = function() {
-	elementsByTab[indexTabCurrent].magnetize = parseFloat(rangeMagnetize.value);
-	elementsByTab[indexTabCurrent].canvasNeedsUpdate = true;
+	getCurrentTab().magnetize = parseFloat(rangeMagnetize.value);
+	getCurrentTab().canvasNeedsUpdate = true;
 }
 
 let checkboxShowGrid = document.getElementById("show-grid");
 checkboxShowGrid.onchange = function() {
-	elementsByTab[indexTabCurrent].showGrid = checkboxShowGrid.checked;
-	elementsByTab[indexTabCurrent].canvasNeedsUpdate = true;
+	getCurrentTab().showGrid = checkboxShowGrid.checked;
+	getCurrentTab().canvasNeedsUpdate = true;
 }
 
-// Height difference between adjacent contour lines (0 if the surface is flat)
+// Height difference between adjacent contour lines (0 if the surfaces are
+// flat). This is shared by every tab so that the same line density means
+// the same height everywhere.
 let contourSpacing = 0.;
 function updateContours(options) {
 	setContours(options.plane, options.showContours, contourSpacing);
 }
 let checkboxShowContours = document.getElementById("show-contours");
 checkboxShowContours.onchange = function() {
-	elementsByTab[indexTabCurrent].showContours = checkboxShowContours.checked;
-	updateContours(elementsByTab[indexTabCurrent]);
+	getCurrentTab().showContours = checkboxShowContours.checked;
+	updateContours(getCurrentTab());
 }
 
 // Approximate number of hatch lines across the plane
 const HATCHING_COUNT = 60;
-// Anisotropy at which hatch lines are fully opaque (0 if the surface is
-// flat), for the postprocessed and original heights. These are kept separate
-// because postprocessing can change the curvature scale by an order of
-// magnitude, which would otherwise wash out the less curved surface.
+// Anisotropy at which hatch lines are fully opaque (0 if the surfaces are
+// flat), for the postprocessed and original heights. Each is shared by every
+// tab. They are kept separate because postprocessing can change the
+// curvature scale by an order of magnitude, which would otherwise wash out
+// the less curved surfaces.
 let hatchingScale = 0.;
 let hatchingScaleOriginal = 0.;
 function updateHatching(options) {
@@ -383,54 +468,156 @@ function updateHatching(options) {
 let checkboxShowHatching = document.getElementById("show-hatching");
 let selectHatchingMode = document.getElementById("hatching-mode");
 checkboxShowHatching.onchange = function() {
-	elementsByTab[indexTabCurrent].showHatching = checkboxShowHatching.checked;
+	getCurrentTab().showHatching = checkboxShowHatching.checked;
 	selectHatchingMode.disabled = !checkboxShowHatching.checked;
-	updateHatching(elementsByTab[indexTabCurrent]);
+	updateHatching(getCurrentTab());
 }
 selectHatchingMode.onchange = function() {
-	elementsByTab[indexTabCurrent].hatchingMode = selectHatchingMode.value;
-	updateHatching(elementsByTab[indexTabCurrent]);
+	getCurrentTab().hatchingMode = selectHatchingMode.value;
+	updateHatching(getCurrentTab());
 }
 
 let checkboxShowTrafficMatrix = document.getElementById("show-traffic-matrix");
-checkboxShowTrafficMatrix.onchange = function() {
-	if (checkboxShowTrafficMatrix.checked) {
-		divTraffic.style.display = "grid";
-	} else {
-		divTraffic.style.display = "none";
-	}
+function updateTrafficMatrixVisibility() {
+	let dataset = getCurrentTab().dataset;
+	let hasTraffic = dataset !== null && dataset.hasValidTraffic;
+	checkboxShowTrafficMatrix.style.display = hasTraffic ? "inline" : "none";
+	divTraffic.style.display = hasTraffic && checkboxShowTrafficMatrix.checked ? "grid" : "none";
 }
+checkboxShowTrafficMatrix.onchange = updateTrafficMatrixVisibility;
 
 let buttonHelp = document.getElementById("button-help");
 buttonHelp.onclick = helpClick;
 
 let divAnimationControls = document.getElementById("div-animation-controls");
 let buttonPlay = document.getElementById("button-play");
+function stopPlaying() {
+	isPlaying = false;
+	timeInitial = null;
+	dateTimeInitial = null;
+	buttonPlay.innerText = "Play";
+}
 buttonPlay.onclick = function() {
-	if (!isPlaying && (times === null || times.length <= 1)) {
+	if (!isPlaying && !isAnimated()) {
 		return;
 	}
 
 	if (isPlaying) {
-		buttonPlay.innerText = "Play";
+		stopPlaying();
 	} else {
 		buttonPlay.innerText = "Pause";
 		timeInitial = getCurrentTime();
 		dateTimeInitial = Date.now() / 1000;
+		isPlaying = true;
 	}
-	isPlaying = !isPlaying;
+}
+
+/**
+ * The distinct animations shown by the tabs.
+ */
+function getDatasets() {
+	let datasets = [];
+	for (let options of elementsByTab) {
+		if (options.dataset !== null && !datasets.includes(options.dataset)) {
+			datasets.push(options.dataset);
+		}
+	}
+	return datasets;
+}
+/**
+ * Whether any tab's animation has more than one frame.
+ */
+function isAnimated() {
+	return getDatasets().some((dataset) => dataset.times.length > 1);
+}
+/**
+ * Set the slider's range to cover every tab's animation: [0, 1] if the time
+ * is normalized, and the union of the time ranges otherwise. If `fraction`
+ * is given, move the slider that far along the new range; otherwise the
+ * slider keeps its value (clamped to the range).
+ */
+function updateSliderRange(fraction = null) {
+	let datasets = getDatasets();
+	let frames = Math.max(0, ...datasets.map((dataset) => dataset.times.length));
+	if (frames <= 1) {
+		stopPlaying();
+		divAnimationControls.style.display = "none";
+		return;
+	}
+	divAnimationControls.style.display = "block";
+	animationDuration = (frames - 1) * 2.;
+
+	let min = 0.;
+	let max = 1.;
+	if (!normalizeTime) {
+		min = Math.min(...datasets.map((dataset) => dataset.times[0]));
+		max = Math.max(...datasets.map((dataset) => dataset.times[dataset.times.length - 1]));
+		if (!(max > min)) {
+			max = min + 1.;
+		}
+	}
+	rangeAnimation.min = min;
+	rangeAnimation.max = max;
+	rangeAnimation.step = (max - min) / Math.max(frames * 24, 100);
+	if (fraction !== null) {
+		rangeAnimation.value = min + fraction * (max - min);
+	}
+
+	if (isPlaying) {
+		timeInitial = getCurrentTime();
+		dateTimeInitial = Date.now() / 1000;
+	}
+}
+
+// Datasets the shared scales and slider range were last computed from
+let datasetsInUse = [];
+/**
+ * Recompute what depends on the whole set of animations shown (the contour
+ * spacing, the hatching scales, and the slider range) if that set changed.
+ * If `resetSlider`, move the slider back to the start.
+ */
+function updateSharedState(resetSlider = false) {
+	let datasets = getDatasets();
+	let unchanged = datasets.length == datasetsInUse.length
+		&& datasets.every((dataset) => datasetsInUse.includes(dataset));
+	if (!unchanged) {
+		datasetsInUse = datasets;
+		contourSpacing = getContourSpacing(
+			datasets.flatMap((dataset) => [dataset.heights, dataset.heightsOriginal]), planeSideLength
+		);
+		hatchingScale = getHatchingScale(datasets.map((dataset) => dataset.heights), planeSideLength);
+		hatchingScaleOriginal = getHatchingScale(datasets.map((dataset) => dataset.heightsOriginal), planeSideLength);
+		for (let i = 0; i < elementsByTab.length; ++i) {
+			updateContours(elementsByTab[i]);
+			updateHatching(elementsByTab[i]);
+		}
+	}
+	if (!unchanged || resetSlider) {
+		updateSliderRange(resetSlider ? 0. : null);
+	}
 }
 
 let divTabs = document.getElementById("div-tabs");
 let elementsByTab = [];
 let indexTabCurrent = 0;
+/**
+ * Refresh the parts of the GUI that show the current tab's animation.
+ */
+function updateCurrentTabControls() {
+	let dataset = getCurrentTab().dataset;
+	spanShowOriginal.style.display = dataset !== null && dataset.heightsOriginal !== null ? "inline" : "none";
+	rangeMagnetize.disabled = dataset === null || dataset.routeHops === null;
+	buildTrafficTable(dataset);
+	updateTrafficMatrixVisibility();
+	updateTimeDisplays();
+}
 function swapToTab(event) {
 	// TODO: Make this safer against spamming click
 	let buttonClicked = event.currentTarget;
 	let indexNew = Number(buttonClicked.id.substring(11));
 
 	// Reset the style of the previous button
-	let buttonPrevious = elementsByTab[indexTabCurrent].buttonTab;
+	let buttonPrevious = getCurrentTab().buttonTab;
 	let indexPrevious = Number(buttonPrevious.id.substring(11));
 	while (buttonPrevious.hasChildNodes()) {
 		buttonPrevious.removeChild(buttonPrevious.lastChild);
@@ -446,7 +633,7 @@ function swapToTab(event) {
 	}
 
 	// Update the style of the next button
-	let buttonNew = elementsByTab[indexTabCurrent].buttonTab;
+	let buttonNew = getCurrentTab().buttonTab;
 	while (buttonNew.hasChildNodes()) {
 		buttonNew.removeChild(buttonNew.lastChild);
 	}
@@ -456,41 +643,51 @@ function swapToTab(event) {
 	emNode.appendChild(bNode);
 	buttonNew.appendChild(emNode);
 
+	updateCurrentTabControls();
+
 	// Load the state of the checkboxes
 	// TODO: Is this the best way to do this, or should separate copies
 	// of each DOM element be stored per-tab?
-	checkboxShowHeights.checked = elementsByTab[indexTabCurrent].showHeights;
+	let options = getCurrentTab();
+	checkboxShowHeights.checked = options.showHeights;
 	checkboxShowHeights.dispatchEvent(new Event("change"));
-	checkboxShowOriginal.checked = elementsByTab[indexTabCurrent].useOriginal;
+	checkboxShowOriginal.checked = options.useOriginal;
 	checkboxShowOriginal.dispatchEvent(new Event("change"));
-	checkboxShowCurvatureChanges.checked = elementsByTab[indexTabCurrent].showCurvatureChanges;
+	checkboxShowCurvatureChanges.checked = options.showCurvatureChanges;
 	checkboxShowCurvatureChanges.dispatchEvent(new Event("change"));
-	checkboxShowMap.checked = elementsByTab[indexTabCurrent].showMap;
+	checkboxShowMap.checked = options.showMap;
 	checkboxShowMap.dispatchEvent(new Event("change"));
-	checkboxShowGraph.checked = elementsByTab[indexTabCurrent].showGraph;
+	checkboxShowGraph.checked = options.showGraph;
 	checkboxShowGraph.dispatchEvent(new Event("change"));
-	checkboxShowOutages.checked = elementsByTab[indexTabCurrent].showOutages;
+	checkboxShowOutages.checked = options.showOutages;
 	checkboxShowOutages.dispatchEvent(new Event("change"));
-	checkboxShowHoveringGraph.checked = elementsByTab[indexTabCurrent].showHoveringGraph;
+	checkboxShowHoveringGraph.checked = options.showHoveringGraph;
 	checkboxShowHoveringGraph.dispatchEvent(new Event("change"));
-	checkboxShowWeightArcs.checked = elementsByTab[indexTabCurrent].showWeightArcs;
+	checkboxShowWeightArcs.checked = options.showWeightArcs;
 	checkboxShowWeightArcs.dispatchEvent(new Event("change"));
-	checkboxShowGeodesics.checked = elementsByTab[indexTabCurrent].showGeodesics;
+	checkboxShowGeodesics.checked = options.showGeodesics;
 	checkboxShowGeodesics.dispatchEvent(new Event("change"));
-	rangeMagnetize.value = elementsByTab[indexTabCurrent].magnetize;
+	rangeMagnetize.value = options.magnetize;
 	rangeMagnetize.dispatchEvent(new Event("input"));
-	checkboxShowGrid.checked = elementsByTab[indexTabCurrent].showGrid;
+	checkboxShowGrid.checked = options.showGrid;
 	checkboxShowGrid.dispatchEvent(new Event("change"));
-	checkboxShowContours.checked = elementsByTab[indexTabCurrent].showContours;
+	checkboxShowContours.checked = options.showContours;
 	checkboxShowContours.dispatchEvent(new Event("change"));
-	selectHatchingMode.value = elementsByTab[indexTabCurrent].hatchingMode;
+	selectHatchingMode.value = options.hatchingMode;
 	selectHatchingMode.dispatchEvent(new Event("change"));
-	checkboxShowHatching.checked = elementsByTab[indexTabCurrent].showHatching;
+	checkboxShowHatching.checked = options.showHatching;
 	checkboxShowHatching.dispatchEvent(new Event("change"));
 }
 let buttonAddTab = document.getElementById("button-add-tab");
 let buttonRemoveTab = document.getElementById("button-remove-tab");
-function addTab() {
+/**
+ * Add a tab showing `dataset`, by default the current tab's animation.
+ */
+function addTab(dataset = undefined) {
+	if (dataset === undefined) {
+		dataset = elementsByTab.length == 0 ? null : getCurrentTab().dataset;
+	}
+
 	buttonRemoveTab.style.display = "inline-block";
 
 	let indexNew = 0;
@@ -505,7 +702,7 @@ function addTab() {
 	buttonNew.onclick = swapToTab;
 	divTabs.insertBefore(buttonNew, buttonAddTab);
 
-	let plane = makePlane(divisions);
+	let plane = makePlane(dataset === null ? DIVISIONS_DEFAULT : dataset.divisions);
 	scene.add(plane);
 
 	let contextBlank = document.createElement("canvas").getContext("2d");
@@ -516,9 +713,12 @@ function addTab() {
 	let textureBlank = makeTextureBlank(contextBlank);
 	plane.material.map = textureBlank;
 
-	let olMap = createOLMap(canvasResolution, mapCenter, mapZoomFactor);
+	let olMap = createOLMap(canvasResolution, getMapCenter(dataset), getMapZoomFactor(dataset));
 
 	let options = {
+		// The animation this tab shows (null if none has been loaded)
+		"dataset": dataset,
+
 		"plane": plane,
 		"contextBlank": contextBlank,
 		"textureBlank": textureBlank,
@@ -561,15 +761,18 @@ function addTab() {
 	});
 
 	setPlaneCenters(true);
+	updateContours(options);
+	updateHatching(options);
+	setTabHeights(options);
+	updateSharedState();
 
 	buttonNew.dispatchEvent(new Event("click"));
 }
-addTab();
-buttonAddTab.onclick = addTab;
+buttonAddTab.onclick = () => addTab();
 function removeTab() {
-	elementsByTab[indexTabCurrent].buttonTab.remove();
+	getCurrentTab().buttonTab.remove();
 
-	let options = elementsByTab[indexTabCurrent];
+	let options = getCurrentTab();
 	scene.remove(options.plane);
 	options.plane.geometry.dispose();
 	options.plane.material.dispose();
@@ -582,13 +785,20 @@ function removeTab() {
 	elementsByTab.splice(indexTabCurrent, 1);
 
 	if (elementsByTab.length == 0) {
-		addTab();
+		// Keep showing the same animation
+		addTab(options.dataset);
 	} else {
 		if (indexTabCurrent >= elementsByTab.length) {
 			indexTabCurrent = elementsByTab.length - 1;
 		}
-		elementsByTab[indexTabCurrent].buttonTab.dispatchEvent(new Event("click"));
+		getCurrentTab().buttonTab.dispatchEvent(new Event("click"));
 		setPlaneCenters(true);
+		updateSharedState();
+
+		// The slider may have been clamped to a smaller range
+		setHeights();
+		markCanvasesForUpdate();
+		updateTimeDisplays();
 	}
 }
 buttonRemoveTab.onclick = removeTab;
@@ -596,27 +806,104 @@ buttonRemoveTab.onclick = removeTab;
 let divTraffic = document.getElementById("div-traffic");
 let tableTraffic = document.getElementById("table-traffic");
 let tableTrafficCells = new Array(0);
-// [i, j] pairs of the hovered cells
+// Dataset the traffic table was built for
+let tableTrafficDataset = null;
+// [i, j] pairs of the hovered cells. Every tab whose animation has traffic
+// highlights these pairs.
 let tableTrafficHover = new Set();
-function updateTrafficTable(currentNetworkIndex) {
-	if (!hasValidTraffic) {
+/**
+ * Rebuild the traffic table for `dataset`, unless it is already showing it.
+ */
+function buildTrafficTable(dataset) {
+	if (dataset === tableTrafficDataset) {
+		return;
+	}
+	tableTrafficDataset = dataset;
+
+	while (tableTraffic.hasChildNodes()) {
+		tableTraffic.removeChild(tableTraffic.lastChild);
+	}
+	if (tableTrafficHover.size != 0) {
+		markCanvasesForUpdate();
+	}
+	tableTrafficHover = new Set();
+	tableTrafficCells = new Array(0);
+	if (dataset === null || !dataset.hasValidTraffic) {
 		return;
 	}
 
+	let n = dataset.vertices.length;
+	tableTrafficCells = new Array(n);
+	for (let i = 0; i < n; ++i) {
+		let tableRow = document.createElement("tr");
+		let tableTrafficCellsRow = new Array(n);
+		for (let j = 0; j < n; ++j) {
+			let cell = document.createElement("td");
+			let pair = [i, j];
+			cell.addEventListener("mouseenter", function(event) {
+				tableTrafficHover.add(pair);
+				markCanvasesForUpdate();
+			});
+			cell.addEventListener("mouseleave", function(event) {
+				tableTrafficHover.delete(pair);
+				markCanvasesForUpdate();
+			});
+			tableRow.appendChild(cell);
+			tableTrafficCellsRow[j] = cell;
+		}
+		tableTraffic.appendChild(tableRow);
+		tableTrafficCells[i] = tableTrafficCellsRow;
+	}
+}
+/**
+ * Color the traffic table by the current tab's traffic at its current time.
+ */
+function updateTrafficTable() {
+	let options = getCurrentTab();
+	let dataset = options.dataset;
+	if (dataset === null || !dataset.hasValidTraffic || dataset !== tableTrafficDataset) {
+		return;
+	}
+
+	let currentNetworkIndex = getTabNetworkIndex(options);
 	let indexPrevious = Math.floor(currentNetworkIndex);
 	let indexNext = Math.ceil(currentNetworkIndex);
 	let alpha = currentNetworkIndex - indexPrevious;
 
-	for (let i = 0; i < networkVertices.length; ++i) {
-		for (let j = 0; j < networkVertices.length; ++j) {
+	for (let i = 0; i < dataset.vertices.length; ++i) {
+		for (let j = 0; j < dataset.vertices.length; ++j) {
 			let cell = tableTrafficCells[i][j];
-			let trafficAtCell = alpha * traffic[indexNext][i][j] + (1 - alpha) * traffic[indexPrevious][i][j];
-			if (trafficMax != 0.) {
-				trafficAtCell /= trafficMax;
+			let trafficAtCell = alpha * dataset.traffic[indexNext][i][j] + (1 - alpha) * dataset.traffic[indexPrevious][i][j];
+			if (dataset.trafficMax != 0.) {
+				trafficAtCell /= dataset.trafficMax;
 			}
 			let color = getWeightedColor(1. - trafficAtCell);
 			cell.style.backgroundColor = color;
 		}
+	}
+}
+
+/**
+ * Show the outages of the current tab's network at its current time,
+ * refreshing the list only when the network graph changes.
+ */
+function updateOutages() {
+	let options = getCurrentTab();
+	let dataset = options.dataset;
+	if (dataset === null) {
+		while (ulOutages.firstChild) {
+			ulOutages.removeChild(ulOutages.firstChild);
+		}
+		outageListDataset = null;
+		outageListIndex = null;
+		return;
+	}
+
+	let index = Math.floor(getTabNetworkIndex(options));
+	if (dataset !== outageListDataset || index !== outageListIndex) {
+		outageListDataset = dataset;
+		outageListIndex = index;
+		updateOutageList(ulOutages, dataset.vertices, dataset.edges[index], dataset.edgesAll);
 	}
 }
 
@@ -649,7 +936,9 @@ controls.addEventListener("change", function() {
 /**
  * Draw every layer above the base layer (i.e., excluding the map)
  */
-function drawLayers(time, options) {
+function drawLayers(options) {
+	let dataset = options.dataset;
+
 	// Figure out which canvas we're using
 	let context = null;
 	if (options.showMap && options.textureMap !== null) {
@@ -660,42 +949,47 @@ function drawLayers(time, options) {
 
 	// Draw grid lines
 	if (options.showGrid) {
-		drawGrid(context, divisions);
+		drawGrid(context, getPlaneDivisions(options.plane));
+	}
+
+	if (dataset === null) {
+		return;
 	}
 
 	// Draw the graph, geodesics, and outages onto the canvas
 	if (
-		networkEdges != null && networkEdges.length > 0
+		dataset.edges.length > 0
 		&& (options.showGraph || options.showGeodesics || options.showOutages)
 	) {
 		// First, figure out the current timing and indexing information
+		let currentNetworkIndex = getTabNetworkIndex(options);
 		let currentNetworkIndexInt = Math.round(currentNetworkIndex);
 
 		// Draw the edges
 		if (options.showGraph) {
-			drawEdges(context, networkVertices, networkEdges[currentNetworkIndexInt], 3);
+			drawEdges(context, dataset.vertices, dataset.edges[currentNetworkIndexInt], 3);
 		}
 
 		// Draw the geodesics
 		if (options.showGeodesics) {
 			let geodesicsToDraw = getTabGeodesics(options)[currentNetworkIndexInt];
-			if (routeHops !== null) {
-				geodesicsToDraw = routeHops.map((_, k) =>
+			if (dataset.routeHops !== null) {
+				geodesicsToDraw = dataset.routeHops.map((_, k) =>
 					getInterpolatedGeodesic(options, k, currentNetworkIndex)
 				);
 			}
 			drawGeodesics(
 				context, geodesicsToDraw,
-				3, edgeColors[currentNetworkIndexInt]
+				3, dataset.edgeColors[currentNetworkIndexInt]
 			);
 		}
 
-		if (hasValidTraffic) {
+		if (dataset.hasValidTraffic) {
 			let trafficPathsCurrent = getTabTrafficPaths(options)[currentNetworkIndexInt];
 			let trafficPathsToDraw = new Array();
 			let trafficPathsToDrawColors = new Array();
 			for (let [i, j] of tableTrafficHover) {
-				let k = trafficRouteIndex === null ? undefined : trafficRouteIndex.get(`${i},${j}`);
+				let k = dataset.trafficRouteIndex === null ? undefined : dataset.trafficRouteIndex.get(`${i},${j}`);
 				if (k !== undefined) {
 					trafficPathsToDraw.push(getInterpolatedGeodesic(options, k, currentNetworkIndex));
 					trafficPathsToDrawColors.push(new Array(0, 0, 0));
@@ -711,23 +1005,21 @@ function drawLayers(time, options) {
 		}
 
 		// Deal with outages
-		if (options.showOutages && times.length > 1) {
+		if (options.showOutages && dataset.times.length > 1) {
 			drawOutages(
-				context, networkVertices,
-				networkEdgesAdded[Math.floor(currentNetworkIndex)],
-				networkEdgesRemoved[Math.floor(currentNetworkIndex)],
+				context, dataset.vertices,
+				dataset.edgesAdded[Math.floor(currentNetworkIndex)],
+				dataset.edgesRemoved[Math.floor(currentNetworkIndex)],
 				currentNetworkIndex % 1.
 			);
 		}
 	}
 
 	// Draw the vertices
-	if (networkVertices != null) {
-		drawVertices(context, networkVertices, 2);
-	}
+	drawVertices(context, dataset.vertices, 2);
 
 	if (options.showCurvatureChanges) {
-		drawHeightChanges(context, curvatures, curvaturesEWMA, time, times, .2);
+		drawHeightChanges(context, dataset.curvatures, dataset.curvaturesEWMA, getTabTime(options), dataset.times, .2);
 	}
 }
 
@@ -739,27 +1031,22 @@ function animate() {
 		let timeRange = timeMax - timeMin;
 
 		let dateTimeNow = Date.now() / 1000;
-		let alpha = ((dateTimeNow - dateTimeInitial) % animationDuration) / animationDuration;
+		let duration = animationDuration / playbackSpeed;
+		let alpha = ((dateTimeNow - dateTimeInitial) % duration) / duration;
 		let timeNow = (timeInitial - timeMin + alpha * timeRange) % timeRange + timeMin;
-		// The slider snaps the time to its step, so read it back so that
-		// every layer uses the same time
+		// The slider snaps the time to its step, so every layer reads the
+		// time back from it
 		rangeAnimation.value = timeNow;
-		timeNow = getCurrentTime();
 
 		// Update the heights if necessary
 		for (let i = 0; i < elementsByTab.length; ++i) {
 			if (elementsByTab[i].showHeights) {
-				setPlaneHeightsWithInterpolation(elementsByTab[i].plane, getTabHeights(elementsByTab[i]), timeNow, times);
+				setTabHeights(elementsByTab[i]);
 			}
 		}
 
-		updateCurrentNetworkIndex();
-
-		for (let i = 0; i < elementsByTab.length; ++i) {
-			elementsByTab[i].canvasNeedsUpdate = true;
-		}
-
-		updateTrafficTable(currentNetworkIndex);
+		markCanvasesForUpdate();
+		updateTimeDisplays();
 	}
 
 	// Update the canvases if needed
@@ -794,10 +1081,7 @@ function animate() {
 				context.fillRect(0, 0, context.canvas.width, context.canvas.height);
 			}
 
-			drawLayers(
-				(times === null || times.length == 0) ? null : (times.length == 1 ? times[0] : getCurrentTime()),
-				options
-			);
+			drawLayers(options);
 
 			texture.needsUpdate = true;
 		}
@@ -819,32 +1103,6 @@ window.addEventListener("resize", function() {
 
 	renderer.setSize(window.innerWidth, window.innerHeight);
 }, false);
-
-/**
- * Recompute currentNetworkIndex from the slider, refreshing the outage list
- * whenever the underlying network graph changes.
- */
-function updateCurrentNetworkIndex() {
-	currentNetworkIndex = getCurrentNetworkIndex();
-	if (currentNetworkIndex === null || networkEdgesAll === null) {
-		return;
-	}
-
-	let index = Math.floor(currentNetworkIndex);
-	if (index !== outageListIndex) {
-		outageListIndex = index;
-		updateOutageList(ulOutages, networkVertices, networkEdges[index], networkEdgesAll);
-	}
-}
-
-function getCurrentNetworkIndex() {
-	if (times === null) {
-		return null;
-	}
-
-	let { index, lambda } = locateTime(getCurrentTime(), times);
-	return index + lambda;
-}
 
 function resetView() {
 	// Reset the panning
@@ -873,7 +1131,9 @@ function resetView() {
 }
 
 document.addEventListener("keydown", function(event) {
-	if (event.target === rangeAnimation && (event.key == "ArrowLeft" || event.key == "ArrowRight")) {
+	// Arrow keys move a focused slider rather than switching tabs
+	let isSlider = event.target === rangeAnimation || event.target === rangeSpeed || event.target === rangeMagnetize;
+	if (isSlider && (event.key == "ArrowLeft" || event.key == "ArrowRight")) {
 		return;
 	}
 
@@ -937,6 +1197,13 @@ function getCurrentResolution() {
 	return Math.round(Math.min(resolution, renderer.capabilities.maxTextureSize));
 }
 
+function getMapCenter(dataset) {
+	return dataset === null ? MAP_CENTER_DEFAULT : dataset.mapCenter;
+}
+function getMapZoomFactor(dataset) {
+	return dataset === null ? MAP_ZOOM_FACTOR_DEFAULT : dataset.mapZoomFactor;
+}
+
 /**
  * Resize the canvas a tab is currently showing, if the zoom level calls for
  * a different resolution. The textures are kept, but their GPU storage has to
@@ -947,7 +1214,7 @@ function setCanvasResolution(options) {
 	if (options.showMap) {
 		if (resolution != options.resolutionMap) {
 			options.resolutionMap = resolution;
-			updateOLMap(options.olMap, resolution, mapCenter, mapZoomFactor);
+			updateOLMap(options.olMap, resolution, getMapCenter(options.dataset), getMapZoomFactor(options.dataset));
 			if (options.textureMap !== null) {
 				options.textureMap.dispose();
 			}
@@ -985,266 +1252,217 @@ function makePlane(divisions) {
 	return plane;
 }
 
-
-let dropReader = new FileReader();
-dropReader.onload = function() {
-	try {
-		let data = JSON.parse(dropReader.result);
-		let animationData = data.animation;
-		let mapData = data.map;
-
-		networkVertices = data.nodes;
-		times = new Array(animationData.length);
-		heights = new Array(animationData.length);
-		curvatures = new Array(animationData.length);
-		networkEdges = new Array(animationData.length);
-		geodesics = new Array(animationData.length);
-		edgeColors = new Array(animationData.length);
-		traffic = new Array(animationData.length);
-		trafficPaths = new Array(animationData.length);
-		hasValidTraffic = true;
-		let hasOriginal = animationData.length != 0 && animationData.every((frame) => frame.original != null);
-		heightsOriginal = hasOriginal ? new Array(animationData.length) : null;
-		geodesicsOriginal = hasOriginal ? new Array(animationData.length) : null;
-		trafficPathsOriginal = hasOriginal ? new Array(animationData.length) : null;
-		for (let i = 0; i < animationData.length; ++i) {
-			times[i] = animationData[i].time;
-			heights[i] = animationData[i].height;
-			curvatures[i] = animationData[i].curvature;
-			networkEdges[i] = animationData[i].edges;
-			geodesics[i] = animationData[i].geodesics;
-			edgeColors[i] = animationData[i].edgeColors;
-			if (hasOriginal) {
-				heightsOriginal[i] = animationData[i].original.height;
-				geodesicsOriginal[i] = animationData[i].original.geodesics;
-				trafficPathsOriginal[i] = animationData[i].original.trafficPaths;
-			}
-			if (hasValidTraffic && 'traffic' in animationData[i] && animationData[i].traffic !== null) {
-				traffic[i] = animationData[i].traffic;
-				trafficPaths[i] = animationData[i].trafficPaths;
-			} else {
-				traffic[i] = null;
-				trafficPaths[i] = null;
-				hasValidTraffic = false;
-			}
-		}
-
-		// Routes of the geodesics, for interpolating them across keyframes
-		// and toward the routes
-		if (Array.isArray(data.geodesicRoutes) && animationData.length != 0) {
-			routeHops = data.geodesicRoutes.map((route) => getRouteHops(route, networkVertices));
-			routesCanonical = routeHops.map((hops) => hops === null ? null : canonicalizeRoute(hops));
-			geodesicsCanonical = new Array(animationData.length).fill(null);
-			geodesicsOriginalCanonical = hasOriginal ? new Array(animationData.length).fill(null) : null;
-			// Later routes overwrite earlier ones, as in collation's traffic paths
-			trafficRouteIndex = new Map();
-			data.geodesicRoutes.forEach((route, k) => {
-				if (route.length >= 2) {
-					trafficRouteIndex.set(`${route[0]},${route[route.length - 1]}`, k);
-				}
-			});
-		} else {
-			routeHops = null;
-			routesCanonical = null;
-			geodesicsCanonical = null;
-			geodesicsOriginalCanonical = null;
-			trafficRouteIndex = null;
-		}
-		rangeMagnetize.disabled = routeHops === null;
-
-		animationDuration = (animationData.length - 1) * 2.;
-		curvaturesEWMA = new Array();
-		if (animationData.length != 0) {
-			let tRange = times[animationData.length - 1] - times[0]
-			curvaturesEWMA[0] = curvatures[0];
-			for (let i = 1; i < animationData.length; ++i) {
-				let realtimePassed = animationDuration * (times[i] - times[i - 1]) / tRange;
-				let alpha = 1 - Math.exp(-0.5 * realtimePassed);  // TODO: tune this
-				let curvatureEWMA = new Array();
-				for (let j = 0; j < curvaturesEWMA[i - 1].length; ++j) {
-					let curvatureEWMARow = new Array();
-					for (let k = 0; k < curvaturesEWMA[i - 1][j].length; ++k) {
-						curvatureEWMARow.push(alpha * curvatures[i][j][k] + (1 - alpha) * curvaturesEWMA[i - 1][j][k]);
-					}
-					curvatureEWMA.push(curvatureEWMARow);
-				}
-				curvaturesEWMA.push(curvatureEWMA);
-			}
-		}
-
-		if (animationData.length != 0) {
-			networkEdgesAll = new Array(networkVertices.length);
-			for (let i = 0; i < networkVertices.length; ++i) {
-				networkEdgesAll[i] = new Set();
-			}
-		}
-		for (let i = 0; i < animationData.length; ++i) {
-			for (let edge of networkEdges[i]) {
-				networkEdgesAll[edge.source].add(edge.target);
-			}
-		}
-
-		if (animationData.length > 1) {
-			// Make sets of edges for each network graph
-			let networkEdgesSets = new Array(animationData.length);
-			for (let i = 0; i < animationData.length; ++i) {
-				networkEdgesSets[i] = new Array(networkVertices.length);
-				for (let j = 0; j < networkVertices.length; ++j) {
-					networkEdgesSets[i][j] = new Set();
-				}
-				for (let edge of networkEdges[i]) {
-					networkEdgesSets[i][edge.source].add(edge.target);
-				}
-			}
-
-			// Figure out the diff between consecutive pairs of network graphs
-			networkEdgesAdded = new Array(animationData.length - 1);
-			networkEdgesRemoved = new Array(animationData.length - 1);
-			for (let i = 0; i < animationData.length - 1; ++i) {
-				networkEdgesAdded[i] = new Array(networkVertices.length);
-				networkEdgesRemoved[i] = new Array(networkVertices.length);
-				for (let j = 0; j < networkVertices.length; ++j) {
-					networkEdgesAdded[i][j] = new Set();
-					networkEdgesRemoved[i][j] = new Set();
-				}
-				for (let edge of networkEdges[i + 1]) {
-					if (!networkEdgesSets[i][edge.source].has(edge.target)) {
-						networkEdgesAdded[i][edge.source].add(edge.target);
-					}
-				}
-				for (let edge of networkEdges[i]) {
-					if (!networkEdgesSets[i + 1][edge.source].has(edge.target)) {
-						networkEdgesRemoved[i][edge.source].add(edge.target);
-					}
-				}
-			}
-		}
-
-		if (heights.length != 0 && heights[0].length != divisions) {
-			for (let i = 0; i < elementsByTab.length; ++i) {
-				let planeOld = elementsByTab[i].plane;
-				let planeNew = makePlane(heights[0].length);
-				planeNew.material.map = planeOld.material.map;
-				scene.remove(planeOld);
-				planeOld.geometry.dispose();
-				planeOld.material.dispose();
-				scene.add(planeNew);
-				elementsByTab[i].plane = planeNew;
-			}
-			setPlaneCenters(true);
-
-			divisions = heights[0].length;
-		}
-
-		contourSpacing = getContourSpacing([heights, heightsOriginal], planeSideLength);
-		for (let i = 0; i < elementsByTab.length; ++i) {
-			updateContours(elementsByTab[i]);
-		}
-		hatchingScale = getHatchingScale([heights], planeSideLength);
-		hatchingScaleOriginal = hasOriginal ? getHatchingScale([heightsOriginal], planeSideLength) : 0.;
-		for (let i = 0; i < elementsByTab.length; ++i) {
-			updateHatching(elementsByTab[i]);
-		}
-
-		rangeAnimation.min = animationData[0].time;
-		rangeAnimation.max = animationData[animationData.length - 1].time;
-		rangeAnimation.step = (rangeAnimation.max - rangeAnimation.min) / (Math.max(animationData.length * 24, 100));
-		rangeAnimation.value = rangeAnimation.min;
-
-		buttonPlay.innerText = "Play";
-
-		spanShowOriginal.style.display = hasOriginal ? "inline" : "none";
-
-		if (times.length <= 1) {
-			divAnimationControls.style.display = "none";
-		} else {
-			divAnimationControls.style.display = "block";
-		}
-
-		if (checkboxShowHoveringGraph.checked) {
-			drawHoveringGraph(scene, hoverGraphObjects, networkVertices, networkEdges[0], planeSideLength);
-		}
-		if (checkboxShowWeightArcs.checked) {
-			drawHoverArcs(
-				scene, hoverArcObjects, networkVertices, networkEdges,
-				getCurrentTime(), times, getTabHeights(elementsByTab[indexTabCurrent]), planeSideLength
-			);
-		}
-
-		setHeights();
-
-		outageListIndex = null;
-		updateCurrentNetworkIndex();
-
-		while (tableTraffic.hasChildNodes()) {
-			tableTraffic.removeChild(tableTraffic.lastChild);
-		}
-		if (hasValidTraffic) {
-			tableTrafficHover = new Set();
-			tableTrafficCells = new Array(networkVertices.length);
-			for (let i = 0; i < networkVertices.length; ++i) {
-				let tableRow = document.createElement("tr");
-				let tableTrafficCellsRow = new Array(networkVertices.length);
-				for (let j = 0; j < networkVertices.length; ++j) {
-					let cell = document.createElement("td");
-					let pair = [i, j];
-					cell.addEventListener("mouseenter", function(event) {
-						tableTrafficHover.add(pair);
-						for (let k = 0; k < elementsByTab.length; ++k) {
-							elementsByTab[k].canvasNeedsUpdate = true;
-						}
-					});
-					cell.addEventListener("mouseleave", function(event) {
-						tableTrafficHover.delete(pair);
-						for (let k = 0; k < elementsByTab.length; ++k) {
-							elementsByTab[k].canvasNeedsUpdate = true;
-						}
-					});
-					tableRow.appendChild(cell);
-					tableTrafficCellsRow[j] = cell;
-				}
-				tableTraffic.appendChild(tableRow);
-				tableTrafficCells[i] = tableTrafficCellsRow;
-			}
-
-			trafficMax = 0.;
-			for (let trafficMatrix of traffic) {
-				if (trafficMatrix !== null) {
-					for (let trafficMatrixRow of trafficMatrix) {
-						for (let trafficMatrixCell of trafficMatrixRow) {
-							if (trafficMatrixCell > trafficMax) {
-								trafficMax = trafficMatrixCell;
-							}
-						}
-					}
-				}
-			}
-			updateTrafficTable(currentNetworkIndex);
-
-			checkboxShowTrafficMatrix.style.display = "inline";
-		} else {
-			// Does not have traffic
-			checkboxShowTrafficMatrix.style.display = "none";
-		}
-
-		// Force every map to pick up the new center and zoom the next time it
-		// is shown
-		mapCenter = mapData.center;
-		mapZoomFactor = mapData.zoomFactor;
-		for (let i = 0; i < elementsByTab.length; ++i) {
-			elementsByTab[i].resolutionMap = null;
-		}
-		setCanvasResolutions();
-
-		for (let i = 0; i < elementsByTab.length; ++i) {
-			elementsByTab[i].canvasNeedsUpdate = true;
-		}
-	} catch (e) {
-		console.error("Failed to read JSON");
-		console.error(e);
-	}
+/**
+ * Number of points per side of a plane.
+ */
+function getPlaneDivisions(plane) {
+	return plane.geometry.parameters.widthSegments + 1;
 }
 
+/**
+ * Parse an animation file into everything a tab needs to show it. Several
+ * tabs can share the result.
+ */
+function loadDataset(data) {
+	let animationData = data.animation;
+	if (!Array.isArray(animationData) || animationData.length == 0) {
+		throw new Error("The animation has no frames");
+	}
+	let n = animationData.length;
+	let vertices = data.nodes;
+
+	let hasOriginal = animationData.every((frame) => frame.original != null);
+	let dataset = {
+		"vertices": vertices,
+		"times": new Array(n),
+		"heights": new Array(n),
+		"curvatures": new Array(n),
+		"curvaturesEWMA": null,
+		"edges": new Array(n),
+		// For each vertex, the targets of its edges in any frame
+		"edgesAll": null,
+		// Edges added and removed between consecutive frames (null if there
+		// is only one frame)
+		"edgesAdded": null,
+		"edgesRemoved": null,
+		"geodesics": new Array(n),
+		"edgeColors": new Array(n),
+		"traffic": new Array(n),
+		"trafficMax": 0.,
+		"trafficPaths": new Array(n),
+		"hasValidTraffic": true,
+
+		// The unprocessed surface, if the animation has one (null otherwise)
+		"heightsOriginal": hasOriginal ? new Array(n) : null,
+		"geodesicsOriginal": hasOriginal ? new Array(n) : null,
+		"trafficPathsOriginal": hasOriginal ? new Array(n) : null,
+
+		// Hop coordinates of the route of each geodesic, the routes and the
+		// geodesics resampled onto their canonical grids (filled lazily per
+		// frame), and the index of the route between each pair of nodes. All
+		// are null if the animation doesn't carry routes.
+		"routeHops": null,
+		"routesCanonical": null,
+		"geodesicsCanonical": null,
+		"geodesicsOriginalCanonical": null,
+		"trafficRouteIndex": null,
+
+		"divisions": animationData[0].height.length,
+		"mapCenter": data.map.center,
+		"mapZoomFactor": data.map.zoomFactor,
+	};
+
+	for (let i = 0; i < n; ++i) {
+		dataset.times[i] = animationData[i].time;
+		dataset.heights[i] = animationData[i].height;
+		dataset.curvatures[i] = animationData[i].curvature;
+		dataset.edges[i] = animationData[i].edges;
+		dataset.geodesics[i] = animationData[i].geodesics;
+		dataset.edgeColors[i] = animationData[i].edgeColors;
+		if (hasOriginal) {
+			dataset.heightsOriginal[i] = animationData[i].original.height;
+			dataset.geodesicsOriginal[i] = animationData[i].original.geodesics;
+			dataset.trafficPathsOriginal[i] = animationData[i].original.trafficPaths;
+		}
+		if (dataset.hasValidTraffic && 'traffic' in animationData[i] && animationData[i].traffic !== null) {
+			dataset.traffic[i] = animationData[i].traffic;
+			dataset.trafficPaths[i] = animationData[i].trafficPaths;
+		} else {
+			dataset.traffic[i] = null;
+			dataset.trafficPaths[i] = null;
+			dataset.hasValidTraffic = false;
+		}
+	}
+
+	if (dataset.hasValidTraffic) {
+		for (let trafficMatrix of dataset.traffic) {
+			for (let trafficMatrixRow of trafficMatrix) {
+				for (let trafficMatrixCell of trafficMatrixRow) {
+					if (trafficMatrixCell > dataset.trafficMax) {
+						dataset.trafficMax = trafficMatrixCell;
+					}
+				}
+			}
+		}
+	}
+
+	// Routes of the geodesics, for interpolating them across keyframes and
+	// toward the routes
+	if (Array.isArray(data.geodesicRoutes)) {
+		dataset.routeHops = data.geodesicRoutes.map((route) => getRouteHops(route, vertices));
+		dataset.routesCanonical = dataset.routeHops.map((hops) => hops === null ? null : canonicalizeRoute(hops));
+		dataset.geodesicsCanonical = new Array(n).fill(null);
+		dataset.geodesicsOriginalCanonical = hasOriginal ? new Array(n).fill(null) : null;
+		// Later routes overwrite earlier ones, as in collation's traffic paths
+		dataset.trafficRouteIndex = new Map();
+		data.geodesicRoutes.forEach((route, k) => {
+			if (route.length >= 2) {
+				dataset.trafficRouteIndex.set(`${route[0]},${route[route.length - 1]}`, k);
+			}
+		});
+	}
+
+	// Exponentially weighted moving average of the curvatures, over the
+	// animation's own playback duration
+	let duration = (n - 1) * 2.;
+	let times = dataset.times;
+	let curvatures = dataset.curvatures;
+	let curvaturesEWMA = [curvatures[0]];
+	let tRange = times[n - 1] - times[0];
+	for (let i = 1; i < n; ++i) {
+		let realtimePassed = duration * (times[i] - times[i - 1]) / tRange;
+		let alpha = 1 - Math.exp(-0.5 * realtimePassed);  // TODO: tune this
+		let curvatureEWMA = new Array();
+		for (let j = 0; j < curvaturesEWMA[i - 1].length; ++j) {
+			let curvatureEWMARow = new Array();
+			for (let k = 0; k < curvaturesEWMA[i - 1][j].length; ++k) {
+				curvatureEWMARow.push(alpha * curvatures[i][j][k] + (1 - alpha) * curvaturesEWMA[i - 1][j][k]);
+			}
+			curvatureEWMA.push(curvatureEWMARow);
+		}
+		curvaturesEWMA.push(curvatureEWMA);
+	}
+	dataset.curvaturesEWMA = curvaturesEWMA;
+
+	dataset.edgesAll = new Array(vertices.length);
+	for (let i = 0; i < vertices.length; ++i) {
+		dataset.edgesAll[i] = new Set();
+	}
+	for (let i = 0; i < n; ++i) {
+		for (let edge of dataset.edges[i]) {
+			dataset.edgesAll[edge.source].add(edge.target);
+		}
+	}
+
+	if (n > 1) {
+		// Make sets of edges for each network graph
+		let edgesSets = new Array(n);
+		for (let i = 0; i < n; ++i) {
+			edgesSets[i] = new Array(vertices.length);
+			for (let j = 0; j < vertices.length; ++j) {
+				edgesSets[i][j] = new Set();
+			}
+			for (let edge of dataset.edges[i]) {
+				edgesSets[i][edge.source].add(edge.target);
+			}
+		}
+
+		// Figure out the diff between consecutive pairs of network graphs
+		dataset.edgesAdded = new Array(n - 1);
+		dataset.edgesRemoved = new Array(n - 1);
+		for (let i = 0; i < n - 1; ++i) {
+			dataset.edgesAdded[i] = new Array(vertices.length);
+			dataset.edgesRemoved[i] = new Array(vertices.length);
+			for (let j = 0; j < vertices.length; ++j) {
+				dataset.edgesAdded[i][j] = new Set();
+				dataset.edgesRemoved[i][j] = new Set();
+			}
+			for (let edge of dataset.edges[i + 1]) {
+				if (!edgesSets[i][edge.source].has(edge.target)) {
+					dataset.edgesAdded[i][edge.source].add(edge.target);
+				}
+			}
+			for (let edge of dataset.edges[i]) {
+				if (!edgesSets[i + 1][edge.source].has(edge.target)) {
+					dataset.edgesRemoved[i][edge.source].add(edge.target);
+				}
+			}
+		}
+	}
+
+	return dataset;
+}
+
+/**
+ * Show `dataset` in a tab, rebuilding its plane if the mesh size changed.
+ */
+function setTabDataset(options, dataset) {
+	options.dataset = dataset;
+
+	if (getPlaneDivisions(options.plane) != dataset.divisions) {
+		let planeOld = options.plane;
+		let planeNew = makePlane(dataset.divisions);
+		planeNew.material.map = planeOld.material.map;
+		scene.remove(planeOld);
+		planeOld.geometry.dispose();
+		planeOld.material.dispose();
+		scene.add(planeNew);
+		options.plane = planeNew;
+		setPlaneCenters(true);
+	}
+	updateContours(options);
+	updateHatching(options);
+
+	// Force the map to pick up the new center and zoom the next time it is
+	// shown
+	options.resolutionMap = null;
+	setCanvasResolution(options);
+	options.canvasNeedsUpdate = true;
+}
+
+// Counts drops, so that a file that finishes reading after a later drop is
+// ignored
+let dropCount = 0;
 function dropOutput(evt) {
 	evt.stopPropagation();
 	evt.preventDefault();
@@ -1253,16 +1471,32 @@ function dropOutput(evt) {
 		return;
 	}
 
-	if (isPlaying) {
-		isPlaying = false;
-		timeInitial = null;
-		dateTimeInitial = null;
-	}
+	stopPlaying();
 
-	if (dropReader.readyState === FileReader.LOADING) {
-		dropReader.abort();
-	}
-	dropReader.readAsText(evt.dataTransfer.files[0]);
+	// The file goes into the tab that was current when it was dropped
+	let options = getCurrentTab();
+	let dropIndex = ++dropCount;
+	evt.dataTransfer.files[0].text().then(function(text) {
+		if (dropIndex !== dropCount || !elementsByTab.includes(options)) {
+			return;
+		}
+
+		let dataset = loadDataset(JSON.parse(text));
+		setTabDataset(options, dataset);
+		updateSharedState(true);
+		setHeights();
+		markCanvasesForUpdate();
+		if (options === getCurrentTab()) {
+			updateCurrentTabControls();
+			drawHoverGraph();
+			drawWeightArcs();
+		} else {
+			updateTimeDisplays();
+		}
+	}).catch(function(e) {
+		console.error("Failed to read JSON");
+		console.error(e);
+	});
 }
 
 function dragOver(evt) {
@@ -1270,3 +1504,7 @@ function dragOver(evt) {
 	evt.preventDefault();
 	evt.dataTransfer.dropEffect = "copy"; // Explicitly show this is a copy.
 }
+
+// Start with one empty tab. This comes last because adding a tab touches
+// most of the state above.
+addTab();

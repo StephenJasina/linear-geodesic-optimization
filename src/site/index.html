@@ -20,7 +20,13 @@
         <div id="div-animation-controls" style="display: none;">
           <input type="range" id="range-animation" min="0" max="1" step="0.01" value="0">
           <br />
-          <button type="button" id="button-play" class="button-gui">Play</button>
+          <span id="span-time"></span><br />
+          <button type="button" id="button-play" class="button-gui">Play</button><br />
+          <input type="checkbox" id="normalize-time" name="normalize-time">
+          <label for="normalize-time">Normalize time (align each tab's start and end)</label><br />
+          <label for="range-speed">Playback speed</label>
+          <input type="range" id="range-speed" name="range-speed" min="-3" max="3" step="0.25" value="0">
+          <span id="span-speed">1×</span><br />
         </div>
 
         <input type="checkbox" id="show-heights" name="show-heights" checked>
@@ -31,8 +37,10 @@
           <label for="show-original">Show original (unprocessed) surface</label><br />
         </span>
 
-        <input type="checkbox" id="show-curvature-changes" name="show-curvature-changes">
-        <label for="show-curvature-changes">Show curvature changes</label><br />
+        <span style="display: none;">
+          <input type="checkbox" id="show-curvature-changes" name="show-curvature-changes">
+          <label for="show-curvature-changes">Show curvature changes</label><br />
+        </span>
 
         <input type="checkbox" id="show-map" name="show-map">
         <label for="show-map">Show map</label><br />
@@ -61,13 +69,15 @@
         <input type="checkbox" id="show-contours" name="show-contours">
         <label for="show-contours">Show contours</label><br />
 
-        <input type="checkbox" id="show-hatching" name="show-hatching">
-        <label for="show-hatching">Show curvature hatching</label>
-        <select id="hatching-mode" name="hatching-mode" disabled>
-          <option value="both">both directions</option>
-          <option value="max">max curvature</option>
-          <option value="min">min curvature</option>
-        </select><br />
+        <span style="display: none;">
+          <input type="checkbox" id="show-hatching" name="show-hatching">
+          <label for="show-hatching">Show curvature hatching</label>
+          <select id="hatching-mode" name="hatching-mode" disabled>
+            <option value="both">both directions</option>
+            <option value="max">max curvature</option>
+            <option value="min">min curvature</option>
+          </select><br />
+        </span>
 
         <input type="checkbox" id="show-traffic-matrix" name="show-traffic-matrix">
         <label for="show-traffic-matrix">Show traffic matrix</label><br />
@@ -90,6 +100,7 @@
     <button type="button" id="button-help" class="button-gui"><b>?</b></button>
     <div id="div-help" style="display: none;">
       <ul>
+        <li>Drop an animation file to show it in the current tab</li>
         <li>Left click + drag to rotate</li>
         <li>Right click + drag to pan</li>
         <li>Scroll to zoom</li>
