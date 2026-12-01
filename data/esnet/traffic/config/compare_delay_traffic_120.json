@@ -1,0 +1,95 @@
+{
+	"arguments_optimization": {
+		"filename_probes": [null],
+		"filename_links": [null],
+		"filename_graphml": [null],
+		"filename_json": [
+			"20260407060000.json",
+			"20260407070000.json",
+			"20260407080000.json",
+			"20260407090000.json",
+			"20260407100000.json",
+			"20260407110000.json",
+			"20260407120000.json",
+			"20260407130000.json",
+			"20260407140000.json",
+			"20260407150000.json",
+			"20260407160000.json",
+			"20260407170000.json",
+			"20260407180000.json",
+			"20260407190000.json",
+			"20260407200000.json",
+			"20260407210000.json",
+			"20260407220000.json",
+			"20260407230000.json",
+			"20260408000000.json",
+			"20260408010000.json",
+			"20260408020000.json",
+			"20260408030000.json",
+			"20260408040000.json",
+			"20260408050000.json",
+			"20260408060000.json",
+			"20260408070000.json",
+			"20260408080000.json",
+			"20260408090000.json",
+			"20260408100000.json",
+			"20260408110000.json",
+			"20260408120000.json",
+			"20260408130000.json",
+			"20260408140000.json",
+			"20260408150000.json",
+			"20260408160000.json",
+			"20260408170000.json",
+			"20260408180000.json"
+		],
+		"method": ["lbfgs", "lbfgs", "lbfgs", "ridges"],
+		"use_traffic": [false, false, false, true],
+		"latency_threshold": [4, 4, 4, null],
+		"initial_radius": [80.0, 80.0, 80.0, null],
+		"lambda_smooth": [3.125e-07, 3.125e-06, 3.125e-05, 3.125e-07],
+		"clustering_distance": [80000],
+		"ricci_curvature_alpha": [0],
+		"ricci_curvature_reweight": ["distribution"],
+		"ricci_curvature_distribution_reweight_scale": [1.0],
+		"lambda_curvature": [1.0],
+		"sides": [120],
+		"mesh_scale": [4.0],
+		"coordinates_scale": [0.8],
+		"network_trim_radius": [null],
+		"maxiter": [6000],
+		"ridge_node_height": ["max"],
+		"ridge_polish_maxiter": [6000],
+		"ridge_height_scale": [10.0],
+		"ridge_width": [0.08],
+		"ridge_smoothing": [0.05],
+		"ridge_crest_height": ["edges"],
+		"ridge_height_transform": ["sqrt"],
+		"backend": ["torch"]
+	},
+	"groups_optimization": [
+		["filename_json"],
+		["method", "use_traffic", "latency_threshold", "initial_radius", "lambda_smooth"]
+	],
+	"arguments_collation": {
+		"postprocess": [false, true],
+		"vertical_centering": ["min"],
+		"geodesic_endpoints": [true]
+	},
+	"groups_collation": [
+		["postprocess"]
+	],
+	"settings": {
+		"directory_data": ["..", "json"],
+		"directory_output": ["esnet", "traffic", "compare_delay_traffic_120"],
+		"output_format": [
+			["method", "lambda_smooth"],
+			["index", "filename_json"]
+		],
+		"output_format_collation": [
+			["postprocess"]
+		],
+		"initialization": "sphere",
+		"order_by": "filename_json",
+		"n_cores": 36
+	}
+}

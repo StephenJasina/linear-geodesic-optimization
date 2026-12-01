@@ -96,7 +96,7 @@ def test_ridges_output_matches_across_backends(tmp_path, monkeypatch, smooth_los
         optimize(
             filename_json=str(TOY_GRAPH),
             latency_threshold=4,
-            clustering_distance=500000,
+            clustering_distance=80000,
             ricci_curvature_reweight="distribution",
             ricci_curvature_distribution_reweight_scale=1.0,
             sides=12,

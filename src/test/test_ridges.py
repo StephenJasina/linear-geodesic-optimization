@@ -120,7 +120,7 @@ def test_build_heights_is_deterministic():
 def test_throughput_survives_network_loading():
     network, _, traffic = pipeline.load_network(
         filename_json=str(TOY_GRAPH), latency_threshold=4,
-        clustering_distance=500000, ricci_curvature_reweight='distribution',
+        clustering_distance=80000, ricci_curvature_reweight='distribution',
         ricci_curvature_distribution_reweight_scale=3.,
     )
     throughputs = network[2]['throughput']
@@ -135,7 +135,7 @@ def test_optimize_ridges_end_to_end(tmp_path):
     directory_output = tmp_path / 'run'
     optimization.optimize(
         filename_json=str(TOY_GRAPH), latency_threshold=4,
-        clustering_distance=500000, ricci_curvature_reweight='distribution',
+        clustering_distance=80000, ricci_curvature_reweight='distribution',
         ricci_curvature_distribution_reweight_scale=3.,
         lambda_smooth=0.005, sides=24, mesh_scale=0.25,
         directory_output=directory_output, method='ridges',
@@ -174,7 +174,7 @@ def test_assign_ridge_height_references_uses_batch_max(tmp_path):
     for name in ['graph_0.json', 'graph_5.json']:
         arguments = driver.base_defaults() | {
             'filename_json': directory / name, 'latency_threshold': 4,
-            'clustering_distance': 500000, 'ricci_curvature_reweight': 'distribution',
+            'clustering_distance': 80000, 'ricci_curvature_reweight': 'distribution',
             'ricci_curvature_distribution_reweight_scale': 2., 'method': 'ridges',
             'sides': 16, 'mesh_scale': 0.25, 'directory_output': tmp_path / name,
         }

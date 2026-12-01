@@ -131,3 +131,106 @@ def test_zero_falloff_tapered_tube_matches_hard_tube():
         mesh.get_coordinates(), vertices, [(0, 1)], [0.4], epsilon, 1e-12
     )
     assert np.allclose(targets, 0.4) and np.allclose(weights, 1 / len(indices))
+
+
+def _rough_surface_computers(sides=12, amplitude=0.02, seed=3):
+    """A rough surface where some mean curvature normals are nearly tangent."""
+    mesh = Mesh(sides, sides, 0.25)
+    vertices = np.array([[0.025, 0.025], [0.225, 0.225], [0.225, 0.025]])
+    edges = [(0, 1), (1, 2)]
+    epsilon = 1.01 * 2**0.5 * 0.25 / sides
+    arguments = (mesh, vertices, edges, [0.1, -0.2], epsilon, 1.0, 0.005)
+    legacy = LegacyComputer(*arguments)
+    fast = TorchComputer(*arguments)
+    z = amplitude * np.random.default_rng(seed).normal(size=sides * sides)
+    return mesh, legacy, fast, z
+
+
+def _mean_curvature_cosines(mesh, legacy, z):
+    """cos(mean curvature normal, vertex normal) at each interior vertex."""
+    mesh.set_parameters(z)
+    legacy.curvature.forward()
+    return {
+        vertex.index: (
+            legacy.curvature.mean_curvature_normal[vertex.index]
+            @ legacy.curvature.vertex_N[vertex.index]
+            / np.linalg.norm(legacy.curvature.mean_curvature_normal[vertex.index])
+            / np.linalg.norm(legacy.curvature.vertex_N[vertex.index])
+        )
+        for vertex in mesh.get_topology().vertices()
+        if not vertex.is_on_boundary()
+    }
+
+
+def test_rough_surface_matches_legacy():
+    # Mean curvature normals far from the vertex normals are where the
+    # signed mean curvature's definition matters
+    mesh, legacy, fast, z = _rough_surface_computers()
+    cosines = _mean_curvature_cosines(mesh, legacy, z)
+    assert min(abs(c) for c in cosines.values()) < 0.1
+
+    mesh.set_parameters(z)
+    expected_loss = legacy.forward()
+    expected_gradient = legacy.reverse()
+    np.testing.assert_allclose(fast.forward(z), expected_loss, rtol=1e-9)
+    np.testing.assert_allclose(
+        fast.reverse(z), expected_gradient, rtol=1e-7, atol=1e-7
+    )
+
+    direction = np.random.default_rng(5).normal(size=z.size)
+    direction /= np.linalg.norm(direction)
+    step = 1e-7
+    numerical = (
+        fast.forward(z + step * direction) - fast.forward(z - step * direction)
+    ) / (2 * step)
+    np.testing.assert_allclose(
+        fast.reverse(z) @ direction, numerical, rtol=1e-4, atol=1e-6
+    )
+
+
+def test_loss_is_continuous_where_mean_curvature_normal_is_tangent():
+    # Move the most tangent vertex's neighborhood until its mean curvature
+    # normal is exactly tangent (mean . normal changes sign there). The
+    # old |H| sign(H . N) definition flipped the sign of H at that point,
+    # making the smooth loss jump.
+    mesh, legacy, fast, z = _rough_surface_computers()
+    cosines = _mean_curvature_cosines(mesh, legacy, z)
+    index = min(cosines, key=lambda i: abs(cosines[i]))
+    vertex = mesh.get_topology().get_vertex(index)
+    near = [index] + [v.index for v in vertex.vertices()]
+
+    # Finite-difference gradient of the cosine over the neighborhood
+    gradient = np.zeros(z.size)
+    for j in near:
+        dz = np.zeros(z.size)
+        dz[j] = 1e-7
+        gradient[j] = (
+            _mean_curvature_cosines(mesh, legacy, z + dz)[index]
+            - _mean_curvature_cosines(mesh, legacy, z - dz)[index]
+        ) / 2e-7
+    direction = -np.sign(cosines[index]) * gradient / np.linalg.norm(gradient)
+
+    def cosine(t):
+        return _mean_curvature_cosines(mesh, legacy, z + t * direction)[index]
+
+    low, high = 0., 2 * abs(cosines[index]) / np.linalg.norm(gradient)
+    assert np.sign(cosine(low)) != np.sign(cosine(high))
+    for _ in range(60):
+        middle = (low + high) / 2
+        if np.sign(cosine(middle)) == np.sign(cosine(low)):
+            low = middle
+        else:
+            high = middle
+    crossing = z + (low + high) / 2 * direction
+
+    # The mean curvature normal is far from zero, so a sign flip would
+    # be a jump of 2 |H| in the mean curvature
+    mesh.set_parameters(crossing)
+    legacy.curvature.forward()
+    assert np.linalg.norm(legacy.curvature.mean_curvature_normal[index]) > 0.1
+
+    h = 1e-9
+    before = fast.forward(crossing - h * direction)
+    after = fast.forward(crossing + h * direction)
+    slope = fast.reverse(crossing) @ direction
+    assert abs(after - before - 2 * h * slope) < 1e-8

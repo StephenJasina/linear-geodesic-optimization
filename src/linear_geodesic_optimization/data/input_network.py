@@ -170,11 +170,16 @@ def threshold_graph(graph, epsilon):
     return graph
 
 def cluster_graph(graph, distance):
+    """
+    Merge nodes that are at most `distance` metres apart (single
+    linkage; 0 merges co-located nodes).
+    """
     circumference_earth = 40075016.68557849
+    radius_earth = circumference_earth / (2 * np.pi)
 
     graph = clustering.cluster_graph(
         graph,
-        distance / circumference_earth
+        distance / radius_earth
     )
 
     return graph
@@ -339,7 +344,26 @@ def get_graph_from_json(
     symmetrize=False,
     force_optimal_transport=False,
     return_traffic=False,
+    use_traffic=True,
 ):
+    """
+    Generate a NetworkX graph from a JSON file with `nodes`, `links`,
+    and optionally `delays` and `traffic` (routes with volumes).
+
+    If the file has traffic and `use_traffic` is true, the curvatures
+    are computed from the traffic (data-plane transport plan), and the
+    graph's edges are the physical links. The distances in that
+    computation are measured on the physical links, each weighted by
+    its measured RTT from `delays` (by its great-circle latency if it
+    has no delay entry). `epsilon` must then be None when the file has
+    delays, since thresholding would remove physical links from that
+    metric. If `use_traffic` is false, the
+    traffic is ignored for the graph: its edges are the delays (RTTs)
+    left after thresholding by `epsilon`, and the curvatures are the
+    plain Ollivier-Ricci curvatures of that graph. The routes and
+    traffic are still returned, so that collation can draw the same
+    routes. Returned routes use the cluster representatives' labels.
+    """
     with open(path) as file:
         blob = json.load(file)
 
@@ -368,6 +392,25 @@ def get_graph_from_json(
                 routes.append(route)
                 traffic.append(volume)
 
+    use_traffic = use_traffic and traffic is not None
+    if use_traffic and delays is not None:
+        if epsilon is not None:
+            raise ValueError(
+                'latency_threshold must be null for traffic-based curvature '
+                'on a network with measured delays (it would remove physical '
+                'links from the metric); use use_traffic: false for the '
+                'thresholded delay-based method'
+            )
+        # Weight each physical link by its measured RTT, and build the
+        # graph (the metric for the traffic curvature) from the links
+        for (source_id, target_id), link in links.items():
+            rtt = delays.get((source_id, target_id))
+            if rtt is None:
+                rtt = delays.get((target_id, source_id))
+            if rtt is not None:
+                link['rtt'] = rtt
+        delays = None
+
     graph = get_graph(
         probes, list(links.values()),
         epsilon=epsilon,
@@ -379,10 +422,14 @@ def get_graph_from_json(
         directed=directed,
         symmetrize=symmetrize,
         delays=delays,
-        routes=routes,
-        traffic=traffic,
+        routes=routes if use_traffic else None,
+        traffic=traffic if use_traffic else None,
         force_optimal_transport=force_optimal_transport,
     )
+    if routes is not None and clustering_distance is not None:
+        # Relabel the returned routes' nodes to their cluster
+        # representatives, so that they are nodes of `graph`
+        routes = clustering.fix_routes(graph, routes)
 
     if return_traffic:
         return graph, routes, traffic

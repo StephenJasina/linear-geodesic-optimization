@@ -40,10 +40,16 @@ def base_defaults() -> dict[str, typing.Any]:
         'filename_graphml': None,
         'filename_json': None,
         'latency_threshold': None,
-        'clustering_distance': None,
+        # Metres; nodes at most this far apart are merged (0 merges
+        # co-located nodes, None disables clustering)
+        'clustering_distance': 0.,
         'ricci_curvature_alpha': 0.,
         'ricci_curvature_reweight': None,
         'ricci_curvature_distribution_reweight_scale': 0.,
+        # Whether a JSON network's traffic (routes and volumes) drives
+        # its edges and curvatures; if false, they come from the
+        # thresholded RTTs alone (the traffic is still recorded)
+        'use_traffic': True,
         'lambda_curvature': 1.,
         'lambda_smooth': 0.,
         'smooth_loss_type': 'mvs',

@@ -38,7 +38,7 @@ def batch_directories(tmp_path_factory):
         directory_output = directory / str(index)
         optimization.optimize(
             filename_json=TOY_DIRECTORY / name, latency_threshold=4,
-            clustering_distance=500000, ricci_curvature_reweight='distribution',
+            clustering_distance=80000, ricci_curvature_reweight='distribution',
             ricci_curvature_distribution_reweight_scale=2., lambda_smooth=0.005,
             sides=SIDES, mesh_scale=SCALE, directory_output=directory_output,
             method='ridges', ridge_height_reference=5.,

@@ -282,10 +282,11 @@ Units matter throughout, and three different ones appear:
 | `filename_probes` | `null` | all |
 | `filename_links` | `null` | all |
 | `latency_threshold` | `null` | JSON, CSV |
-| `clustering_distance` | `null` | JSON, CSV |
+| `clustering_distance` | `0` | JSON, CSV |
 | `ricci_curvature_alpha` | `0.0` | networks without traffic |
 | `ricci_curvature_reweight` | `null` | JSON with traffic |
 | `ricci_curvature_distribution_reweight_scale` | `0.0` | JSON with traffic |
+| `use_traffic` | `true` | JSON with traffic |
 
 #### The input file: `filename_json`, `filename_graphml`, `filename_probes` + `filename_links`
 
@@ -296,7 +297,8 @@ Give exactly one source per run, checked in this order:
 2. **`filename_json`**: a JSON network. It can carry **routes and traffic**, and
    then curvatures are computed from the traffic, edges get throughputs, and the
    route losses, the `ridges` method and route-following geodesics all become
-   available. This is the usual choice.
+   available. This is the usual choice. To build the same file's network from
+   its RTTs alone (the older delay-based method), set `use_traffic` to `false`.
 3. **`filename_probes` and `filename_links`**: a CSV of nodes (probes) and a CSV
    of links (with latencies). Curvatures are computed from the topology.
 
@@ -313,15 +315,31 @@ usually means an indirect path or congestion rather than a physical link. Values
 of a few milliseconds are typical (the toy configs use `4`). `null` keeps
 everything.
 
-#### `clustering_distance` (default `null`, i.e. no clustering)
+For a JSON network with both measured `delays` and traffic (the ESnet data in
+`data/esnet/traffic/json`), traffic-based curvature measures its distances on the
+physical links, each weighted by its measured RTT. A threshold there would
+remove links that carry traffic, so it is an **error**: set `latency_threshold`
+to `null`. For a thresholded comparison, use the delay-based method
+(`use_traffic: false`). In networks without delays (the toy data), links are
+weighted by their great-circle latency, so the threshold never removes anything.
 
-Merges nodes that are geographically closer than this distance, in **metres**,
-into one node. Links and routes are remapped to the merged nodes, and links that
-become self-loops are dropped.
+#### `clustering_distance` (default `0`, i.e. merge co-located nodes)
+
+Merges nodes that are **at most** this distance apart, in **metres** along the
+Earth's surface, into one node (single linkage, so chains of nearby nodes merge
+too). Links and routes are remapped to the merged nodes, and links that become
+self-loops are dropped. The default `0` merges only nodes at identical
+coordinates (on ESnet, sites such as STAR, CHIC and EQXCH2, linked with RTT 0).
+`null` disables clustering.
 
 **How to choose:** use it to merge points of presence in the same metro area,
-which would otherwise pile up on top of each other on the mesh. The toy configs
-use `500000` (500 km).
+which would otherwise pile up on top of each other on the mesh. The toy and ESnet
+configs use `80000` (80 km).
+
+> Before 2026-11-30 the distance was divided by the Earth's circumference
+> instead of its radius, so the effective radius was `clustering_distance / 2π`,
+> and only strictly closer nodes merged. Outputs that record `500000` were
+> clustered at about 80 km, exactly as `80000` clusters now.
 
 #### `ricci_curvature_alpha` (default `0.0`)
 
@@ -355,6 +373,30 @@ lies between 1 and `1 + s`.
 **How to choose:** note that with the default `0` the reweighting has **no
 effect**. `1.0` is a moderate setting and `2.0` a strong one. Larger values make
 traffic more visible, but give larger curvatures, which are harder to fit.
+
+#### `use_traffic` (default `true`)
+
+Whether a JSON network's traffic (routes and volumes) drives its graph. It has no
+effect on JSON without traffic, or on CSV and GraphML input.
+
+- `true`: curvatures come from the traffic, and the edges are the physical
+  `links`, with throughputs. The curvature measures distances along the links,
+  each weighted by its measured RTT from `delays`, or by its great-circle
+  latency when the file has no delays. Links between co-located nodes (RTT 0,
+  e.g. on ESnet) need `clustering_distance` (the default `0` is enough) to
+  merge them.
+- `false`: the traffic is ignored when building the graph. This is the **older
+  delay-based method**. The edges are the measured RTT pairs (`delays`) that
+  pass `latency_threshold`, and the curvatures are the plain Ollivier-Ricci
+  curvatures of that graph (`ricci_curvature_alpha` applies, the `reweight`
+  parameters don't). Edges have no throughputs, so the `ridges` method is
+  refused. The routes and traffic are still saved in `output.json`, so collation
+  draws the same route geodesics as for a traffic-based run.
+
+**How to choose:** keep `true` normally. Use `false` to compare the two methods
+on the same data. In that case pair it with `lbfgs`, a sphere cap
+(`initial_radius`) and a threshold such as `4`. An example is
+`data/esnet/traffic/config/compare_delay_traffic_120.json`.
 
 ### 4.2 Mesh and network placement
 
@@ -681,9 +723,12 @@ The width of a final Gaussian blur, as a fraction of `mesh_scale`. It rounds off
 the kinks where a sagging crest meets its node's dome, which otherwise become
 curvature spikes that grow with resolution and make the polish fail.
 
-**How to choose:** keep it smaller than `ridge_width`, or it erases the ridges.
-With narrow ridges and a long polish, `0.05` worked better than `0.035` (with
-which the polish stalled); `0.0175` also worked with width `0.08`.
+**How to choose:** it sets the surface's character. Larger values fit faster,
+keep the whole surface above z = 0, and weaken the throughput ordering of node
+heights. Values up to about 1.25 × `ridge_width` still work, at the cost of
+roughly halving the relief. See "Choosing ridge parameters" in section 6 for
+the rules and numbers. With narrow ridges and a long polish on the toy data,
+`0.05` worked better than `0.035` (with which the polish stalled).
 
 #### `ridge_polish_maxiter` (default `0`)
 
@@ -831,6 +876,97 @@ with collation `postprocess: false`, `vertical_centering: "min"`,
 `geodesic_endpoints: true`. These runs are expensive (two 6000-iteration
 stages at 120 sides); run them on a server.
 
+### Choosing ridge parameters (`ridge_width`, `ridge_height_scale`, `ridge_smoothing`)
+
+These three parameters set the surface's shape, and the polish then fits the
+curvatures. The rules below come from a 36-run sweep on one ESnet snapshot,
+checked on all 37 snapshots
+(`data/esnet/traffic/config/ridge_sweep_120.json`, `ridge_shape_120.json`).
+They used 120 sides, `mesh_scale` 4, `lambda_smooth` 3.125e-7, `"edges"`
+crests, the `"sqrt"` transform and 2000 polish iterations. Below, w, h and s
+are the width, height scale and smoothing, and heights are measured in mesh
+widths, i.e. divided by `mesh_scale`.
+
+**What to aim for.** Four quantities matter, and they pull against each other:
+
+| Quantity | What you want | Driven by |
+|---|---|---|
+| fit: L_curvature / L_LB after the polish | ≲ 1.02 | the effective slope S (below) |
+| relief: max − min height | ≳ 0.3 for geodesics that visibly bend | w · h, reduced by s |
+| below: the fraction of the surface under z = 0 | 0 | s only |
+| corr: final node height vs. throughput | high, if the ordering matters | s only |
+
+L_LB, the lowest reachable curvature loss (see `analysis/loss_bounds.py`),
+depends on the targets, tube and mesh, but **not** on the ridge parameters. So
+compare fits as L_curvature / L_LB, never as raw L_curvature.
+
+**Rule 1: smoothing sets the character, so choose it first.** Smoothing rounds
+the creases where crests meet node domes. Sharp creases are curvature spikes
+that the polish has to remove, and it does so by digging troughs.
+
+| s | Raw ridges / L_LB | below | corr | |
+|---|---|---|---|---|
+| 0.035 | 60–1500 | 4–20% | ≈ 0.7 | throughput ordering kept, but surface dips below z = 0 and fits more slowly |
+| 0.05 | 7–330 | 1–13% | ≈ 0.5 | middle ground (the toy configs) |
+| 0.1 | 4–7 | 0 | ≈ 0.3 | clean and above ground, fits fastest, ordering weak |
+
+Smoothing larger than the width is fine; it only costs relief (Rule 2).
+
+**Rule 2: predict the relief.** After the polish,
+
+    relief ≈ w · h / (1 + s / w)
+
+This is within about 10% over the whole sweep: the ridge height is h · w, and
+smoothing shrinks it by a factor that depends only on s / w. To get a target
+relief R, pick w and solve for h.
+
+**Rule 3: keep the effective slope S = relief / (w + s) at about 3 or less.**
+This is the cross slope of a smoothed ridge. With 2000 polish iterations:
+
+| S | fit (L_curvature / L_LB) |
+|---|---|
+| ≲ 2.5 | within about 1.5% |
+| about 3–4 | 1.02–1.10 |
+| ≳ 4.5 | usually 1.3–5 (a few settings with s ≥ 0.05 reach only 1.08–1.29) |
+
+To get more relief at the same slope, **widen the ridges** (raise w) rather than
+raising h. Widen only up to about the spacing between neighbouring links, since
+wider ridges merge.
+
+**Rule 4: geodesics bend once the relief is about 0.3 or more.** A geodesic
+counts as bent when it strays from its endpoint chord, in the x-y plane, by
+more than 2% of the mesh width. Below a relief of 0.2, geodesics are nearly
+straight when s ≥ 0.05 (at most 26% bent; s = 0.035 bends more even at low
+relief). At 0.3–0.4, about half or more bend. At 0.6 and above,
+70–80% bend. At equal relief, smaller s bends a little more, because sharper
+ridges are harder to cut across.
+
+**Procedure for a new dataset or mesh:**
+
+1. Choose s for the character you want (Rule 1). 0.1 is a good default.
+2. Choose a target relief R, e.g. 0.5–0.7 for clearly bent geodesics.
+3. Choose w ≈ R / 3 − s, so that S ≈ 3. Keep w at about the link spacing or
+   less. Then set h from Rule 2.
+4. Sweep about ±50% in w and h on **one snapshot** with a short polish (2000
+   iterations), then run `python -m analysis.ridge_selection <output dir>`.
+   It reports fit, raw fit, below, corr, relief (measured and predicted), S
+   and geodesic bending per run. Collate with `postprocess: false` first,
+   because bending is read from the animation.
+5. Run the chosen setting on all snapshots and check the worst frame, not just
+   the median.
+
+ESnet traffic (2026-11-30): w 0.12, h 10, s 0.1 gives relief 0.64–0.70,
+S ≈ 3.2, fit 1.010–1.024, nothing below z = 0, and at least 63% of geodesics
+bent in every frame. Its throughput correlation is weak (≈ 0.3). w 0.2, h 5,
+s 0.1 fits better (1.005–1.012) and bends slightly less.
+
+**Caveats.** Fit numbers depend on the polish length: longer polishes improve
+steep settings, e.g. the toy configs used S ≈ 4–5 with 6000 iterations. They
+also depend on the network: denser networks have more shared tube vertices and
+a higher L_LB, but the ratio is still the right comparison. Rules 2 and 3 use
+mesh-width units, so they carry over across `mesh_scale`. They haven't been
+checked at other resolutions or values of `lambda_smooth`.
+
 ### An L-BFGS baseline
 
 `method: "lbfgs"`, `initial_radius: 1` or so (not flat), `maxiter` a few
@@ -865,6 +1001,9 @@ thousand, `settings.initialization: "sequential"` for smooth animations.
 | `The ridges method does not support network_trim_radius` | Trimming is for `lbfgs` only. |
 | `Staged curvature_tube_radius needs the ridges polish` | A list of tube radii only works for the ridges polish. |
 | `curvature_tube_falloff needs one value per curvature_tube_radius stage` | Give a single falloff, or a list as long as the radius list. |
+| `latency_threshold must be null for traffic-based curvature on a network with measured delays` | Set `latency_threshold` to `null`, or use `use_traffic: false` for the thresholded delay-based method. |
+| `Edge (u, v) has length 0 (co-located nodes)` | Two linked nodes have RTT 0. Don't set `clustering_distance` to `null`; the default `0` merges co-located nodes. |
+| `The ridges method needs traffic (use_traffic must be true)` | `ridges` builds its heights from throughputs, which a delay-based (`use_traffic: false`) network doesn't have. |
 | `The ridges method needs edge throughputs` | Use a JSON network with traffic, or a links CSV with a `throughput` column. |
 | Any numerical warning (e.g. division by zero) | `optimization.py` turns warnings into errors on purpose, so numerical problems stop the run instead of silently producing a bad surface. |
 

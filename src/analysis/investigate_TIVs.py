@@ -50,7 +50,7 @@ if __name__ == '__main__':
     graph = input_network.get_graph_from_csvs(
         probes_filename, latencies_filename,
         epsilon=epsilon,
-        clustering_distance=500000
+        clustering_distance=80000
     )
 
     triangles = tivs.compute_triangles(graph)
@@ -99,7 +99,7 @@ if __name__ == '__main__':
         threshold = thresholds[i]
         graph = input_network.get_graph_from_csvs(
             probes_filename, latencies_filename,
-            epsilon=threshold, clustering_distance=500000
+            epsilon=threshold, clustering_distance=80000
         )
 
         triangles = tivs.compute_triangles(graph)

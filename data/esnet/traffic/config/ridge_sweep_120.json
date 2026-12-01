@@ -1,0 +1,52 @@
+{
+	"arguments_optimization": {
+		"filename_probes": [null],
+		"filename_links": [null],
+		"filename_graphml": [null],
+		"filename_json": ["20260407060000.json"],
+		"method": ["ridges"],
+		"use_traffic": [true],
+		"latency_threshold": [null],
+		"initial_radius": [null],
+		"lambda_smooth": [3.125e-07],
+		"clustering_distance": [80000],
+		"ricci_curvature_alpha": [0],
+		"ricci_curvature_reweight": ["distribution"],
+		"ricci_curvature_distribution_reweight_scale": [1.0],
+		"lambda_curvature": [1.0],
+		"sides": [120],
+		"mesh_scale": [4.0],
+		"coordinates_scale": [0.8],
+		"network_trim_radius": [null],
+		"ridge_node_height": ["max"],
+		"ridge_polish_maxiter": [2000],
+		"ridge_width": [0.05, 0.08, 0.12, 0.2],
+		"ridge_height_scale": [5.0, 10.0, 20.0],
+		"ridge_smoothing": [0.035, 0.05, 0.1],
+		"ridge_crest_height": ["edges"],
+		"ridge_height_transform": ["sqrt"],
+		"backend": ["torch"]
+	},
+	"groups_optimization": [
+		["filename_json"],
+		["ridge_width"],
+		["ridge_height_scale"],
+		["ridge_smoothing"]
+	],
+	"arguments_collation": {
+		"postprocess": [false],
+		"vertical_centering": ["min"],
+		"geodesic_endpoints": [true]
+	},
+	"settings": {
+		"directory_data": ["..", "json"],
+		"directory_output": ["esnet", "traffic", "ridge_sweep_120"],
+		"output_format": [
+			["ridge_width", "ridge_height_scale", "ridge_smoothing"],
+			["index", "filename_json"]
+		],
+		"initialization": "sphere",
+		"order_by": "filename_json",
+		"n_cores": 36
+	}
+}

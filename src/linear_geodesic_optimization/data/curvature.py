@@ -306,6 +306,11 @@ def compute_ricci_curvature_from_traffic(
             transportation_cost_scale = 1. + (log_traffic_per_link[u, v] if (u, v) in log_traffic_per_link else 0.)
         else:
             transportation_cost_scale = 1.
+        if d_u_v == 0.:
+            raise ValueError(
+                f'Edge ({u}, {v}) has length 0 (co-located nodes); '
+                'set clustering_distance to merge them'
+            )
         ricci_curvatures[(u, v)] = 1. - transportation_cost_scale * transportation_cost / d_u_v
 
     return ricci_curvatures

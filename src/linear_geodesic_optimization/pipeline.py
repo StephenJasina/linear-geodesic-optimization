@@ -28,9 +28,14 @@ def load_network(
     ricci_curvature_alpha=0.,
     ricci_curvature_reweight=None,
     ricci_curvature_distribution_reweight_scale=0.,
+    use_traffic=True,
 ):
     """
     Read the input network and compute its Ricci curvatures.
+
+    With `use_traffic` false, a JSON network's traffic is ignored when
+    building the graph and its curvatures (see
+    `input_network.get_graph_from_json`), but is still returned.
 
     Return `(network, routes, traffic)`, where `network` is the
     `(graph_data, vertex_data, edge_data)` triple from
@@ -50,6 +55,7 @@ def load_network(
             ricci_curvature_reweight=ricci_curvature_reweight,
             ricci_curvature_distribution_reweight_scale=ricci_curvature_distribution_reweight_scale,
             return_traffic=True,
+            use_traffic=use_traffic,
         )
     elif filename_probes is not None and filename_links is not None:
         file_path_probes = filename_probes
@@ -161,6 +167,7 @@ def base_parameters(
     lambda_curvature,
     lambda_smooth,
     smooth_loss_type,
+    use_traffic=True,
     curvature_tube_radius=None,
     curvature_tube_falloff=0.,
     curvature_tube_falloff_weight=False,
@@ -183,6 +190,7 @@ def base_parameters(
         'ricci_curvature_alpha': float(ricci_curvature_alpha) if ricci_curvature_alpha is not None else None,
         'ricci_curvature_reweight': ricci_curvature_reweight,
         'ricci_curvature_distribution_reweight_scale': ricci_curvature_distribution_reweight_scale,
+        'use_traffic': bool(use_traffic),
         'lambda_curvature': float(lambda_curvature),
         'lambda_smooth': float(lambda_smooth),
         'smooth_loss_type': smooth_loss_type,

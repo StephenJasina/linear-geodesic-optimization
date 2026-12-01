@@ -16,6 +16,6 @@ for json_filename in sorted(os.listdir(json_dir)):
         'plot_network.py',
         '-j', str(json_path),
         '-e', '4',
-        '-c', '500000',
+        '-c', '80000',
         '-o', str(output_dir / name)
     ])

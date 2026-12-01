@@ -1,6 +1,6 @@
 import networkx as nx
 import numpy as np
-import sklearn.cluster
+import scipy.sparse.csgraph
 
 from linear_geodesic_optimization.data import utility
 
@@ -27,8 +27,12 @@ def cluster_graph(graph: nx.Graph, distance_threshold: float):
     `long` (longitude) attributes. The edges must also have associated
     `rtt` (round trip time, or RTT) attributes.
 
-    For the given graph, cluster the vertices according to the input
-    parameter. Then, for each cluster, pick a representative node.
+    For the given graph, cluster the vertices: two vertices are in the
+    same cluster when they are joined by a chain of vertices, each at
+    most `distance_threshold` (an angle on the unit sphere, in radians)
+    from the next. In particular, a threshold of 0 merges exactly the
+    co-located vertices. Clusters are numbered in the order their first
+    vertex appears in the graph. Then, for each cluster, pick a representative node.
     Generate a new graph on these representative nodes, where an edge
     exists between two representative nodes if there is an edge between
     their corresponding clusters. If there are multiple such edges
@@ -36,10 +40,6 @@ def cluster_graph(graph: nx.Graph, distance_threshold: float):
     """
     nodes = list(graph.nodes(data=True))
 
-    clustering = sklearn.cluster.AgglomerativeClustering(
-        n_clusters=None, distance_threshold=distance_threshold,
-        linkage='single', metric='precomputed'
-    )
     sphere_points = [
         utility.get_sphere_point((data['lat'], data['long']))
         for _, data in nodes
@@ -51,8 +51,11 @@ def cluster_graph(graph: nx.Graph, distance_threshold: float):
         ]
         for b in sphere_points
     ]
-    cluster_labels = clustering.fit_predict(spherical_distances)
-    cluster_count = max(cluster_labels) + 1
+    # Single linkage with an inclusive threshold: the connected
+    # components of the "at most the threshold apart" graph
+    cluster_count, cluster_labels = scipy.sparse.csgraph.connected_components(
+        np.array(spherical_distances) <= distance_threshold, directed=False
+    )
 
     if isinstance(graph, nx.DiGraph):
         new_graph = nx.DiGraph()

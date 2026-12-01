@@ -45,6 +45,7 @@ def optimize(
     ricci_curvature_alpha=0.,
     ricci_curvature_reweight=None,
     ricci_curvature_distribution_reweight_scale=0.,
+    use_traffic=True,
     lambda_curvature=1.,
     lambda_smooth=0.,
     smooth_loss_type='mvs',
@@ -77,6 +78,8 @@ def optimize(
     if method == 'ridges' and network_trim_radius is not None \
             and not np.isposinf(network_trim_radius):
         raise ValueError('The ridges method does not support network_trim_radius')
+    if method == 'ridges' and not use_traffic:
+        raise ValueError('The ridges method needs traffic (use_traffic must be true)')
     computer_type = pipeline.get_computer_type(backend)
 
     time_start = time.perf_counter()
@@ -94,6 +97,7 @@ def optimize(
         ricci_curvature_alpha=ricci_curvature_alpha,
         ricci_curvature_reweight=ricci_curvature_reweight,
         ricci_curvature_distribution_reweight_scale=ricci_curvature_distribution_reweight_scale,
+        use_traffic=use_traffic,
     )
     network_vertices, network_edges, network_curvatures = pipeline.map_network_to_mesh(
         mesh, network, coordinates_scale
@@ -108,6 +112,7 @@ def optimize(
         ricci_curvature_alpha=ricci_curvature_alpha,
         ricci_curvature_reweight=ricci_curvature_reweight,
         ricci_curvature_distribution_reweight_scale=ricci_curvature_distribution_reweight_scale,
+        use_traffic=use_traffic,
         lambda_curvature=lambda_curvature,
         lambda_smooth=lambda_smooth,
         smooth_loss_type=smooth_loss_type,
@@ -423,6 +428,7 @@ def assign_ridge_height_references(arguments) -> None:
                     'filename_json', 'latency_threshold', 'clustering_distance',
                     'ricci_curvature_alpha', 'ricci_curvature_reweight',
                     'ricci_curvature_distribution_reweight_scale',
+                    'use_traffic',
                 )
             })
             graph_data, _, edge_data = network

@@ -38,7 +38,7 @@ if __name__ == '__main__':
     if graphml_filename is not None:
         graph = nx.graphml.read_graphml(graphml_filename)
         if clustering_distance is not None:
-            graph = input_network.cluster_graph(graph, 500000)
+            graph = input_network.cluster_graph(graph, clustering_distance)
             graph = input_network.compute_ricci_curvatures(graph)
     elif json_filename is not None:
         # TODO: Deal with occlusion
