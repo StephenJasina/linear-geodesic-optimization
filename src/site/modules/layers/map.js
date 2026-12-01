@@ -99,12 +99,15 @@ function getCanvasOLMap(olMap) {
 
 /**
  * @param {Map} olMap
+ * @param {number} [anisotropy] anisotropic filtering level; mipmaps plus
+ *   anisotropy keep lines drawn on the map from aliasing on steep slopes
  */
-function makeTextureOLMap(olMap) {
+function makeTextureOLMap(olMap, anisotropy = 1) {
 	let canvasMap = getCanvasOLMap(olMap);
 	let textureMap = new THREE.CanvasTexture(canvasMap);
 	textureMap.colorSpace = THREE.SRGBColorSpace;
-	textureMap.minFilter = THREE.LinearFilter;
+	textureMap.minFilter = THREE.LinearMipmapLinearFilter;
+	textureMap.anisotropy = anisotropy;
 	textureMap.magFilter = THREE.NearestFilter;
 	textureMap.center = new THREE.Vector2(0.5, 0.5);
 	textureMap.rotation = -Math.PI / 2;

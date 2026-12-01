@@ -12,9 +12,7 @@ import { locateTime } from "./modules/time.js";
 import { addContourShader, getContourSpacing, setContours } from "./modules/layers/contours.js";
 import { addHatchingShader, getHatchingScale, setHatching, updateCurvatureFrames } from "./modules/layers/hatching.js";
 import { createOLMap, destroyOLMap, updateOLMap, getCanvasOLMap, makeTextureOLMap } from "./modules/layers/map.js";
-import { default as drawEdges } from "./modules/layers/edges.js";
 import { default as drawGrid } from "./modules/layers/grid.js";
-import { default as drawGeodesics } from "./modules/layers/geodesics.js";
 import {
 	getRouteHops, canonicalizeGeodesic, canonicalizeRoute, blendPolylines
 } from "./modules/path_interpolation.js";
@@ -22,8 +20,10 @@ import { resetPlaneHeights, setPlaneHeightsWithInterpolation } from "./modules/l
 import { default as drawHeightChanges } from "./modules/layers/height_changes.js";
 import { clearHoverArcs, drawHoverArcs } from "./modules/layers/hover_arcs.js";
 import { clearHoveringGraph, drawHoveringGraph } from "./modules/layers/hover_graph.js";
-import { drawOutages, updateOutageList } from "./modules/layers/outages.js";
-import { default as drawVertices } from "./modules/layers/vertices.js";
+import { updateOutageList } from "./modules/layers/outages.js";
+import {
+	makeSurfaceLines, disposeSurfaceLines, updateSurfaceLines, offsetSurfaceMaterial
+} from "./modules/layers/surface_lines.js";
 
 // Colors
 const COLOR_BACKGROUND = "#f3f3f3";
@@ -91,7 +91,11 @@ let canvasMain = document.createElement("canvas");
 canvasMain.style.zIndex = 50;
 let renderer = new THREE.WebGLRenderer({
 	canvas: canvasMain,
-	preserveDrawingBuffer: true
+	preserveDrawingBuffer: true,
+	antialias: true,
+	// The faint copies of hidden lines use the stencil buffer to blend each
+	// pixel once (see modules/layers/surface_lines.js)
+	stencil: true,
 });
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.setPixelRatio(window.devicePixelRatio);
@@ -305,6 +309,8 @@ rangeAnimation.oninput = function() {
 checkboxShowHeights.onchange = function() {
 	getCurrentTab().showHeights = checkboxShowHeights.checked;
 	setTabHeights(getCurrentTab());
+	// The lines on the surface follow its heights
+	getCurrentTab().canvasNeedsUpdate = true;
 }
 
 let checkboxNormalizeTime = document.getElementById("normalize-time");
@@ -713,6 +719,10 @@ function addTab(dataset = undefined) {
 	let textureBlank = makeTextureBlank(contextBlank);
 	plane.material.map = textureBlank;
 
+	// Edges, geodesics, and vertices lying on the surface
+	let surfaceLines = makeSurfaceLines();
+	plane.add(surfaceLines);
+
 	let olMap = createOLMap(canvasResolution, getMapCenter(dataset), getMapZoomFactor(dataset));
 
 	let options = {
@@ -720,6 +730,7 @@ function addTab(dataset = undefined) {
 		"dataset": dataset,
 
 		"plane": plane,
+		"surfaceLines": surfaceLines,
 		"contextBlank": contextBlank,
 		"textureBlank": textureBlank,
 		"contextMap": null,
@@ -753,7 +764,7 @@ function addTab(dataset = undefined) {
 
 	olMap.once("postrender", function(event) {
 		options.contextMap = getCanvasOLMap(olMap).getContext("2d");
-		options.textureMap = makeTextureOLMap(olMap);
+		options.textureMap = makeTextureOLMap(olMap, renderer.capabilities.getMaxAnisotropy());
 	});
 	// Update the map texture whenever the map changes
 	olMap.on("postrender", function(event) {
@@ -776,6 +787,7 @@ function removeTab() {
 	scene.remove(options.plane);
 	options.plane.geometry.dispose();
 	options.plane.material.dispose();
+	disposeSurfaceLines(options.surfaceLines);
 	options.textureBlank.dispose();
 	if (options.textureMap !== null) {
 		options.textureMap.dispose();
@@ -952,25 +964,32 @@ function drawLayers(options) {
 		drawGrid(context, getPlaneDivisions(options.plane));
 	}
 
-	if (dataset === null) {
-		return;
+	// The graph, geodesics, traffic paths, outages, and vertices are 3D lines
+	// and points on the surface rather than painted onto the canvas, so that
+	// they keep their width on steep slopes
+	let layers = {
+		vertices: null,
+		edges: null,
+		geodesics: null,
+		geodesicColors: null,
+		traffic: null,
+		outages: null,
+	};
+	if (dataset !== null) {
+		layers.vertices = dataset.vertices;
 	}
-
-	// Draw the graph, geodesics, and outages onto the canvas
 	if (
-		dataset.edges.length > 0
-		&& (options.showGraph || options.showGeodesics || options.showOutages)
+		dataset !== null && dataset.edges.length > 0
+		&& (options.showGraph || options.showGeodesics || options.showOutages || dataset.hasValidTraffic)
 	) {
 		// First, figure out the current timing and indexing information
 		let currentNetworkIndex = getTabNetworkIndex(options);
 		let currentNetworkIndexInt = Math.round(currentNetworkIndex);
 
-		// Draw the edges
 		if (options.showGraph) {
-			drawEdges(context, dataset.vertices, dataset.edges[currentNetworkIndexInt], 3);
+			layers.edges = dataset.edges[currentNetworkIndexInt];
 		}
 
-		// Draw the geodesics
 		if (options.showGeodesics) {
 			let geodesicsToDraw = getTabGeodesics(options)[currentNetworkIndexInt];
 			if (dataset.routeHops !== null) {
@@ -978,45 +997,37 @@ function drawLayers(options) {
 					getInterpolatedGeodesic(options, k, currentNetworkIndex)
 				);
 			}
-			drawGeodesics(
-				context, geodesicsToDraw,
-				3, dataset.edgeColors[currentNetworkIndexInt]
-			);
+			layers.geodesics = geodesicsToDraw;
+			layers.geodesicColors = dataset.edgeColors[currentNetworkIndexInt];
 		}
 
 		if (dataset.hasValidTraffic) {
 			let trafficPathsCurrent = getTabTrafficPaths(options)[currentNetworkIndexInt];
 			let trafficPathsToDraw = new Array();
-			let trafficPathsToDrawColors = new Array();
 			for (let [i, j] of tableTrafficHover) {
 				let k = dataset.trafficRouteIndex === null ? undefined : dataset.trafficRouteIndex.get(`${i},${j}`);
 				if (k !== undefined) {
 					trafficPathsToDraw.push(getInterpolatedGeodesic(options, k, currentNetworkIndex));
-					trafficPathsToDrawColors.push(new Array(0, 0, 0));
 				} else if (trafficPathsCurrent != null && trafficPathsCurrent[i] != null && trafficPathsCurrent[i][j] != null) {
 					trafficPathsToDraw.push(trafficPathsCurrent[i][j]);
-					trafficPathsToDrawColors.push(new Array(0, 0, 0));
 				}
 			}
-			drawGeodesics(
-				context, trafficPathsToDraw,
-				12, trafficPathsToDrawColors
-			);
+			layers.traffic = trafficPathsToDraw;
 		}
 
-		// Deal with outages
 		if (options.showOutages && dataset.times.length > 1) {
-			drawOutages(
-				context, dataset.vertices,
-				dataset.edgesAdded[Math.floor(currentNetworkIndex)],
-				dataset.edgesRemoved[Math.floor(currentNetworkIndex)],
-				currentNetworkIndex % 1.
-			);
+			layers.outages = {
+				added: dataset.edgesAdded[Math.floor(currentNetworkIndex)],
+				removed: dataset.edgesRemoved[Math.floor(currentNetworkIndex)],
+				lambda: currentNetworkIndex % 1.,
+			};
 		}
 	}
+	updateSurfaceLines(options.surfaceLines, options.plane, layers);
 
-	// Draw the vertices
-	drawVertices(context, dataset.vertices, 2);
+	if (dataset === null) {
+		return;
+	}
 
 	if (options.showCurvatureChanges) {
 		drawHeightChanges(context, dataset.curvatures, dataset.curvaturesEWMA, getTabTime(options), dataset.times, .2);
@@ -1185,7 +1196,10 @@ function helpClick(event) {
 function makeTextureBlank(contextBlank) {
 	let texture = new THREE.CanvasTexture(contextBlank.canvas);
 	texture.colorSpace = THREE.SRGBColorSpace;
-	texture.minFilter = THREE.LinearFilter;
+	// Mipmaps plus anisotropic filtering keep the edges and geodesics drawn
+	// on this canvas from aliasing where the surface is seen at a grazing angle
+	texture.minFilter = THREE.LinearMipmapLinearFilter;
+	texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
 	texture.center = new THREE.Vector2(0.5, 0.5);
 	texture.rotation = -Math.PI / 2;
 	return texture;
@@ -1244,6 +1258,7 @@ function makePlane(divisions) {
 		transparent: true,
 		opacity: 1.0,
 	});
+	offsetSurfaceMaterial(material);
 	addContourShader(material);
 	addHatchingShader(material);
 	let plane = new THREE.Mesh(geometry, material);
@@ -1443,6 +1458,7 @@ function setTabDataset(options, dataset) {
 		let planeOld = options.plane;
 		let planeNew = makePlane(dataset.divisions);
 		planeNew.material.map = planeOld.material.map;
+		planeNew.add(options.surfaceLines);
 		scene.remove(planeOld);
 		planeOld.geometry.dispose();
 		planeOld.material.dispose();
