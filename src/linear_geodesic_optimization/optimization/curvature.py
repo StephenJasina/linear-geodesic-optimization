@@ -148,8 +148,10 @@ class Computer:
             if vertex.is_on_boundary():
                 kappa_H = np.float64(0.)
             else:
-                kappa_H = np.linalg.norm(mean_curvature_normal) \
-                    * np.sign(mean_curvature_normal @ vertex_normal)
+                # Projection onto the unit vertex normal, which (unlike
+                # |H| * sign(H . N)) is smooth when H is nearly tangent
+                kappa_H = mean_curvature_normal @ vertex_normal \
+                    / np.linalg.norm(vertex_normal)
             self.kappa_H[vertex.index] = kappa_H
             offset = np.sqrt(np.maximum(0., kappa_H**2 - kappa_G))
             self.kappa_1[vertex.index] \
@@ -250,13 +252,36 @@ class Computer:
                         * coordinates) \
                     / (2. * vertex_area)
 
+        # Compute partials of the (unnormalized) vertex normals, which
+        # are sums of the adjacent face normals
+        dif_vertex_N = [
+            {
+                near.index: np.zeros(3)
+                for near in itertools.chain([vertex], vertex.vertices())
+            }
+            for vertex in self._topology.vertices()
+        ]
+        for face in self._topology.faces():
+            dif_face_N = self._laplacian.dif_N[face.index]
+            for vertex in face.vertices():
+                for near in face.vertices():
+                    dif_vertex_N[vertex.index][near.index] \
+                        += dif_face_N[near.index]
+
         # Compute partials of mean and principal curvatures
         for vertex in self._topology.vertices():
             if vertex.is_on_boundary():
                 continue
             mean_curvature_normal = self.mean_curvature_normal[vertex.index]
-            absolute_mean_curvature = np.linalg.norm(mean_curvature_normal)
             vertex_normal = self.vertex_N[vertex.index]
+            vertex_normal_norm = np.linalg.norm(vertex_normal)
+            unit_vertex_normal = vertex_normal / vertex_normal_norm
+            # d(N / |N|) = (I - n n^T) dN / |N|, applied to H
+            tangential_mean_curvature_normal = (
+                mean_curvature_normal
+                - (mean_curvature_normal @ unit_vertex_normal)
+                * unit_vertex_normal
+            ) / vertex_normal_norm
             kappa_1 = self.kappa_1[vertex.index]
             kappa_2 = self.kappa_2[vertex.index]
             radicand = self.kappa_H[vertex.index]**2 - self.kappa_G[vertex.index]
@@ -265,14 +290,9 @@ class Computer:
                 dif_kappa_G = self.dif_kappa_G[vertex.index][near.index]
                 dif_mean_curvature_normal \
                     = self.dif_mean_curvature_normal[vertex.index][near.index]
-                if absolute_mean_curvature <= np.float64(0.):
-                    dif_kappa_H = np.float64(0.)
-                else:
-                    dif_kappa_H = np.sign(vertex_normal
-                                          @ mean_curvature_normal) \
-                        * (mean_curvature_normal
-                           @ dif_mean_curvature_normal) \
-                        / absolute_mean_curvature
+                dif_kappa_H = unit_vertex_normal @ dif_mean_curvature_normal \
+                    + tangential_mean_curvature_normal \
+                    @ dif_vertex_N[vertex.index][near.index]
                 self.dif_kappa_H[vertex.index][near.index] = dif_kappa_H
                 if radicand < np.float64(0.):
                     self.dif_kappa_1[vertex.index][near.index] \

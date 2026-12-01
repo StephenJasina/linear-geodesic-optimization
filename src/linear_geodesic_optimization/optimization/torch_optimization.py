@@ -300,10 +300,16 @@ class Computer:
         mean = -(
             mean + vertex_laplacian[:, None] * points
         ) / (2 * vertex_areas[:, None])
+        # Signed mean curvature as the projection of the mean curvature
+        # normal onto the unit vertex normal. Unlike
+        # |mean| * sign(mean . normal), this is smooth when the mean
+        # curvature normal is (nearly) tangent to the surface
+        vertex_normals = vertex_normals / torch.linalg.vector_norm(
+            vertex_normals, dim=1, keepdim=True
+        )
         mean_curvature = torch.where(
             self._interior,
-            torch.linalg.vector_norm(mean, dim=1)
-            * torch.sign((mean * vertex_normals).sum(dim=1)),
+            (mean * vertex_normals).sum(dim=1),
             0.0,
         )
         radicand = mean_curvature**2 - gaussian
