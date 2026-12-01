@@ -1,0 +1,160 @@
+{
+	"arguments_optimization": {
+		"filename_probes": [
+			null
+		],
+		"filename_links": [
+			null
+		],
+		"filename_graphml": [
+			null
+		],
+		"filename_json": [
+			"graph.json",
+			"graph_removed_EH.json"
+		],
+		"latency_threshold": [
+			4
+		],
+		"clustering_distance": [
+			80000
+		],
+		"ricci_curvature_alpha": [
+			0
+		],
+		"ricci_curvature_reweight": [
+			"distribution"
+		],
+		"ricci_curvature_distribution_reweight_scale": [
+			1.0
+		],
+		"lambda_curvature": [
+			1.0
+		],
+		"lambda_smooth": [
+			3.125e-07,
+			3.125e-07
+		],
+		"sides": [
+			120
+		],
+		"mesh_scale": [
+			4.0
+		],
+		"coordinates_scale": [
+			0.8
+		],
+		"network_trim_radius": [
+			null
+		],
+		"method": [
+			"lbfgs",
+			"ridges"
+		],
+		"ridge_node_height": [
+			"max"
+		],
+		"ridge_polish_maxiter": [
+			6000
+		],
+		"ridge_height_scale": [
+			9.0,
+			9.0
+		],
+		"ridge_width": [
+			0.08
+		],
+		"ridge_smoothing": [
+			0.05
+		],
+		"ridge_crest_height": [
+			"edges"
+		],
+		"ridge_height_transform": [
+			"sqrt"
+		],
+		"initial_radius": [
+			80.0,
+			null
+		],
+		"maxiter": [
+			6000
+		],
+		"backend": [
+			"torch"
+		]
+	},
+	"groups_optimization": [
+		[
+			"filename_json"
+		],
+		[
+			"ricci_curvature_distribution_reweight_scale"
+		],
+		[
+			"mesh_scale"
+		],
+		[
+			"ridge_width",
+			"ridge_smoothing",
+			"ridge_crest_height",
+			"ridge_height_transform",
+			"ridge_polish_maxiter"
+		],
+		[
+			"method",
+			"initial_radius",
+			"lambda_smooth",
+			"ridge_height_scale"
+		]
+	],
+	"arguments_collation": {
+		"postprocess": [
+			false,
+			true
+		],
+		"vertical_centering": [
+			"min"
+		],
+		"geodesic_endpoints": [
+			true
+		]
+	},
+	"groups_collation": [
+		[
+			"postprocess"
+		]
+	],
+	"settings": {
+		"directory_data": [
+			"..",
+			"..",
+			"reroute",
+			"link_removed"
+		],
+		"directory_output": [
+			"toy",
+			"routing_with_volumes",
+			"traffic_reroute_link_removed_EH_compare_lbfgs_ridges_120"
+		],
+		"output_format": [
+			[
+				"method",
+				"lambda_smooth",
+				"ridge_height_scale"
+			],
+			[
+				"index",
+				"filename_json"
+			]
+		],
+		"initialization": "sphere",
+		"order_by": "filename_json",
+		"n_cores": 4,
+		"output_format_collation": [
+			[
+				"postprocess"
+			]
+		]
+	}
+}
