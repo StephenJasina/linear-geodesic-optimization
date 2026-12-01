@@ -135,14 +135,17 @@ if __name__ == '__main__':
     directory_output = pathlib.PurePath('link_outage')
     os.makedirs(directory_output, exist_ok=True)
     write_graph(graph, routes, traffic_matrix, directory_output / 'graph.json')
-    graph_original = graph.copy()
-    edge_data = graph.edges['F', 'G']
-    graph.remove_edge('F', 'G')
-    routes_original = copy.deepcopy(routes)
-    routes = tomography.get_shortest_routes(graph, 'latency')
-    write_graph(graph_original, routes, traffic_matrix, directory_output / 'graph_removed_FG.json')
-    graph = graph_original
-    routes = routes_original
+    # One file per single-link outage. The link stays in the topology,
+    # but no traffic is routed over it.
+    for node_a, node_b in graph.edges:
+        node_a, node_b = sorted((node_a, node_b))
+        graph_removed = graph.copy()
+        graph_removed.remove_edge(node_a, node_b)
+        routes_removed = tomography.get_shortest_routes(graph_removed, 'latency')
+        write_graph(
+            graph, routes_removed, traffic_matrix,
+            directory_output / f'graph_removed_{node_a}{node_b}.json'
+        )
 
     directory_output = pathlib.PurePath('partial_reroute')
     os.makedirs(directory_output, exist_ok=True)
