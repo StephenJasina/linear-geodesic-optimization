@@ -21,7 +21,9 @@
           <input type="range" id="range-animation" min="0" max="1" step="0.01" value="0">
           <br />
           <span id="span-time"></span><br />
-          <button type="button" id="button-play" class="button-gui">Play</button><br />
+          <button type="button" id="button-keyframe-previous" class="button-gui button-gui-small" title="Previous keyframe (,)">&#x23EE;</button>
+          <button type="button" id="button-play" class="button-gui">Play</button>
+          <button type="button" id="button-keyframe-next" class="button-gui button-gui-small" title="Next keyframe (.)">&#x23ED;</button><br />
           <input type="checkbox" id="normalize-time" name="normalize-time">
           <label for="normalize-time">Normalize time (align each tab's start and end)</label><br />
           <label for="range-speed">Playback speed</label>
@@ -107,6 +109,7 @@
         <li><kbd class="key">Esc</kbd> to reset zoom</li>
         <li><kbd class="key">S</kbd> to save a screenshot</li>
         <li><kbd class="key">G</kbd> to play/stop the animation</li>
+        <li><kbd class="key">,</kbd> / <kbd class="key">.</kbd> to jump to the previous/next keyframe</li>
         <li><kbd class="key">H</kbd> to hide/show the GUI</li>
         <li><kbd class="key">+</kbd> to add a new tab</li>
         <li><kbd class="key">-</kbd> to remove the current tab</li>

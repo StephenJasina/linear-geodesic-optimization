@@ -519,6 +519,44 @@ buttonPlay.onclick = function() {
 }
 
 /**
+ * Move the slider to the current tab's previous (`direction` -1) or next
+ * (`direction` 1) keyframe, pausing playback. If the current tab has no
+ * animation, use the first tab that does.
+ */
+function jumpToKeyframe(direction) {
+	let options = getCurrentTab();
+	if (options.dataset === null || options.dataset.times.length <= 1) {
+		options = elementsByTab.find((o) => o.dataset !== null && o.dataset.times.length > 1);
+		if (options === undefined) {
+			return;
+		}
+	}
+	stopPlaying();
+
+	let times = options.dataset.times;
+	let timeFirst = times[0];
+	let timeLast = times[times.length - 1];
+	let scale = normalizeTime ? timeLast - timeFirst : 1.;
+	// The slider snaps to its step, so a keyframe it landed on may be off by
+	// up to half a step
+	let tolerance = parseFloat(rangeAnimation.step) * scale;
+	let time = getTabTime(options);
+	let target = null;
+	if (direction < 0) {
+		target = times.findLast((t) => t < time - tolerance);
+		target = target === undefined ? timeFirst : target;
+	} else {
+		target = times.find((t) => t > time + tolerance);
+		target = target === undefined ? timeLast : target;
+	}
+
+	rangeAnimation.value = normalizeTime ? (target - timeFirst) / (timeLast - timeFirst) : target;
+	rangeAnimation.dispatchEvent(new Event("input"));
+}
+document.getElementById("button-keyframe-previous").onclick = () => jumpToKeyframe(-1);
+document.getElementById("button-keyframe-next").onclick = () => jumpToKeyframe(1);
+
+/**
  * The distinct animations shown by the tabs.
  */
 function getDatasets() {
@@ -1169,6 +1207,10 @@ document.addEventListener("keydown", function(event) {
 		anchor.click();
 	} else if (event.key == "g") {
 		buttonPlay.click();
+	} else if (event.key == ",") {
+		jumpToKeyframe(-1);
+	} else if (event.key == ".") {
+		jumpToKeyframe(1);
 	} else if (event.key == "-") {
 		removeTab();
 	} else if (event.key == "=" || event.key == "+") {
