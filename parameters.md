@@ -724,8 +724,8 @@ the kinks where a sagging crest meets its node's dome, which otherwise become
 curvature spikes that grow with resolution and make the polish fail.
 
 **How to choose:** it sets the surface's character. Larger values fit faster,
-keep the whole surface above z = 0, and weaken the throughput ordering of node
-heights. Values up to about 1.25 × `ridge_width` still work, at the cost of
+merge neighboring ridges into broad hills, and weaken the throughput ordering
+of node heights. Values up to about 1.25 × `ridge_width` still work, at the cost of
 roughly halving the relief. See "Choosing ridge parameters" in section 6 for
 the rules and numbers. With narrow ridges and a long polish on the toy data,
 `0.05` worked better than `0.035` (with which the polish stalled).
@@ -893,8 +893,9 @@ widths, i.e. divided by `mesh_scale`.
 |---|---|---|
 | fit: L_curvature / L_LB after the polish | ≲ 1.02 | the effective slope S (below) |
 | relief: max − min height | ≳ 0.3 for geodesics that visibly bend | w · h, reduced by s |
-| below: the fraction of the surface under z = 0 | 0 | s only |
+| below: the fraction of the surface more than 1% of the relief under z = 0 | 0 | (0 in every sweep so far) |
 | corr: final node height vs. throughput | high, if the ordering matters | s only |
+| valley: deepest basin inside the network, as a fraction of the relief | ≳ 0.2, or the surface reads as one hill | s, and w relative to the link spacing |
 
 L_LB, the lowest reachable curvature loss (see `analysis/loss_bounds.py`),
 depends on the targets, tube and mesh, but **not** on the ridge parameters. So
@@ -902,13 +903,19 @@ compare fits as L_curvature / L_LB, never as raw L_curvature.
 
 **Rule 1: smoothing sets the character, so choose it first.** Smoothing rounds
 the creases where crests meet node domes. Sharp creases are curvature spikes
-that the polish has to remove, and it does so by digging troughs.
+that the polish has to remove.
 
-| s | Raw ridges / L_LB | below | corr | |
-|---|---|---|---|---|
-| 0.035 | 60–1500 | 4–20% | ≈ 0.7 | throughput ordering kept, but surface dips below z = 0 and fits more slowly |
-| 0.05 | 7–330 | 1–13% | ≈ 0.5 | middle ground (the toy configs) |
-| 0.1 | 4–7 | 0 | ≈ 0.3 | clean and above ground, fits fastest, ordering weak |
+| s | Raw ridges / L_LB | corr | |
+|---|---|---|---|
+| 0.02 | 1600–5800 | ≈ 0.75 | separate ridges (narrow w); needs a long polish |
+| 0.035 | 60–1500 | ≈ 0.7 | throughput ordering kept, fits more slowly |
+| 0.05 | 7–330 | ≈ 0.5 | middle ground (the toy configs) |
+| 0.1 | 4–7 | ≈ 0.3 | fits fastest, ordering weak, ridges merge on dense networks |
+
+No setting in these sweeps leaves more than a negligible part of the surface
+below z = 0 (the polish's own `fraction_below_ambient` counts dips of about
+1e-3 mesh widths in the flat area around the network, so it reads 20–35%;
+`analysis.ridge_selection` ignores dips under 1% of the relief).
 
 Smoothing larger than the width is fine; it only costs relief (Rule 2).
 
@@ -930,8 +937,18 @@ This is the cross slope of a smoothed ridge. With 2000 polish iterations:
 | ≳ 4.5 | usually 1.3–5 (a few settings with s ≥ 0.05 reach only 1.08–1.29) |
 
 To get more relief at the same slope, **widen the ridges** (raise w) rather than
-raising h. Widen only up to about the spacing between neighbouring links, since
-wider ridges merge.
+raising h. Widen only up to about the spacing between neighboring links, since
+wider ridges merge (Rule 5).
+
+**Rule 5: keep w + s below the link spacing, or the ridges merge into one
+hill.** When neighboring ridges overlap, the loops of the network no longer
+show as basins, and the surface reads as a single broad hill. It can still fit
+well and bend geodesics, so check `valley` (the deepest basin inside the
+network's convex hull, as a fraction of the relief) as well. The toy setting
+0.08 / 12 / 0.05 gives about 0.25. In the ESnet sweep, where neighboring
+links are typically only 0.07 apart (10th percentile 0.03), every setting with
+s ≥ 0.05 had valley ≤ 0.02, whatever its width. Basins appeared only at
+s = 0.035: 0.25–0.27 at w 0.05, 0.17 at w 0.08 and 0.08 at w 0.12.
 
 **Rule 4: geodesics bend once the relief is about 0.3 or more.** A geodesic
 counts as bent when it strays from its endpoint chord, in the x-y plane, by
@@ -949,8 +966,8 @@ ridges are harder to cut across.
    less. Then set h from Rule 2.
 4. Sweep about ±50% in w and h on **one snapshot** with a short polish (2000
    iterations), then run `python -m analysis.ridge_selection <output dir>`.
-   It reports fit, raw fit, below, corr, relief (measured and predicted), S
-   and geodesic bending per run. Collate with `postprocess: false` first,
+   It reports fit, raw fit, below, corr, relief (measured and predicted), S,
+   valley and geodesic bending per run. Collate with `postprocess: false` first,
    because bending is read from the animation.
 5. Run the chosen setting on all snapshots and check the worst frame, not just
    the median.
@@ -958,7 +975,21 @@ ridges are harder to cut across.
 ESnet traffic (2026-11-30): w 0.12, h 10, s 0.1 gives relief 0.64–0.70,
 S ≈ 3.2, fit 1.010–1.024, nothing below z = 0, and at least 63% of geodesics
 bent in every frame. Its throughput correlation is weak (≈ 0.3). w 0.2, h 5,
-s 0.1 fits better (1.005–1.012) and bends slightly less.
+s 0.1 fits better (1.005–1.012) and bends slightly less. **But both break
+Rule 5** (valley 0): ESnet's links are much closer together than the toy's,
+so these surfaces look like one large hill. Narrower, less smoothed ridges
+(`ridge_narrow.json`: w 0.03–0.05, s 0.01–0.02, h 10–30, 6000 polish
+iterations, `coordinates_scale` 0.95) keep the ridges apart (valley 0.3–0.8)
+and bend 82–92% of geodesics even at a relief of 0.17; narrow ridges bend
+geodesics at much lower relief than Rule 4 suggests. At 120 sides,
+0.03 / 10 / 0.02 fits to 1.025 (corr 0.77); 0.04 / 10 / 0.02 reaches 1.10
+with relief 0.27. On all 37 snapshots (`ridge_narrow_tuned_120.json`),
+0.03 / 10 / 0.02 gives fit 1.015–1.030, valley 0.61–0.68, relief 0.15–0.16,
+corr 0.69–0.77, and 80–84% of geodesics bent in every frame; this is the
+current ESnet recommendation. s = 0.01 fits 2.3× or worse. At 240 sides the same
+settings fit worse after 6000 iterations, but the polish hadn't converged
+(the loss was still falling about 5% per 1000 iterations), and the default
+tube is half as wide there, so L_LB differs too.
 
 **Caveats.** Fit numbers depend on the polish length: longer polishes improve
 steep settings, e.g. the toy configs used S ≈ 4–5 with 6000 iterations. They

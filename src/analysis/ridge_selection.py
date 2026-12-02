@@ -7,7 +7,10 @@ Per run, from output.json:
 
 * fit: L_curvature / L_LB after the polish (`loss_bounds`), and the
   same for the raw ridge surface before the polish;
-* below: the fraction of the surface below the ambient plane z = 0;
+* below: the fraction of the surface more than 1% of the relief below
+  the ambient plane z = 0 (the polish's own fraction_below_ambient
+  also counts numerical dips of ~1e-3 in the flat area around the
+  network, often a third of the mesh);
 * corr: the correlation of the final node heights with the node
   throughputs (how well the throughput ordering survives the polish);
 * relief: max - min of the final heights, in mesh widths (heights
@@ -15,6 +18,14 @@ Per run, from output.json:
   w * h / (1 + s / w);
 * slope: relief / (w + s), the effective cross slope. Fits stay within
   about 2% of L_LB after 2000 polish iterations when it is below about 3.
+* valley: whether the loops of the network show as basins between
+  their ridges. Fill every basin of the surface to its rim; valley is
+  the depth of the deepest basin inside the network's convex hull, as
+  a fraction of the relief. 0 means neighbouring ridges have merged
+  into one broad hill (which can still fit well and bend geodesics but
+  doesn't show the links). The toy setting 0.08 / 12 / 0.05 gives
+  about 0.25, as does ESnet at 0.05 / 5 / 0.035; ESnet at
+  0.12 / 10 / 0.1 gives 0.
 
 Per batch, from the batch's animation file (if collated, with
 postprocess false): how far the drawn geodesics bend away from the
@@ -30,11 +41,13 @@ Each directory is searched recursively for output.json files.
 """
 
 import argparse
+import heapq
 import json
 import pathlib
 import warnings
 
 import numpy as np
+from scipy.spatial import Delaunay
 
 from analysis import loss_bounds
 from linear_geodesic_optimization import pipeline
@@ -65,6 +78,50 @@ def node_height_correlation(output):
     return float(np.corrcoef(heights, throughputs)[0, 1])
 
 
+def filled_heights(grid):
+    """
+    The surface `grid` with every basin filled to its rim (priority
+    flood from the boundary): the level water would settle at.
+    """
+    rows, columns = grid.shape
+    filled = np.full(grid.shape, np.inf)
+    heap = []
+    for i in range(rows):
+        for j in range(columns):
+            if i in (0, rows - 1) or j in (0, columns - 1):
+                filled[i, j] = grid[i, j]
+                heap.append((grid[i, j], i, j))
+    heapq.heapify(heap)
+    while heap:
+        level, i, j = heapq.heappop(heap)
+        for di, dj in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            k, l = i + di, j + dj
+            if 0 <= k < rows and 0 <= l < columns and filled[k, l] == np.inf:
+                filled[k, l] = max(grid[k, l], level)
+                heapq.heappush(heap, (filled[k, l], k, l))
+    return filled
+
+
+def valley_depth(output):
+    """The `valley` quantity of the module docstring."""
+    parameters = output['parameters']
+    mesh_scale = parameters['mesh_scale']
+    sides = parameters['width']
+    mesh = Mesh(sides, parameters['height'], mesh_scale)
+    vertices, _, _ = pipeline.map_network_to_mesh(
+        mesh, output['network'], parameters['coordinates_scale']
+    )
+    vertices = np.asarray(vertices) / mesh_scale
+    points = mesh.get_coordinates()[:, :2] / mesh_scale
+    z = np.array(output['final']) / mesh_scale
+    relief = z.max() - z.min()
+    inside = Delaunay(vertices).find_simplex(points) >= 0
+    if relief == 0. or not inside.any():
+        return float('nan')
+    depth = (filled_heights(z.reshape(sides, sides)).ravel() - z)[inside]
+    return float(depth.max() / relief)
+
+
 def analyze_run(path):
     with open(path / 'output.json') as file:
         output = json.load(file)
@@ -85,11 +142,13 @@ def analyze_run(path):
         'fit': bounds['L_curvature_over_LB'],
         'fit_total': bounds['total_over_LB'],
         'fit_raw': construction['losses']['L_curvature'] / bounds['L_LB'],
-        'below': polish.get('fraction_below_ambient', float('nan')),
+        'below': float(np.mean(z < -0.01 * relief)),
         'corr': node_height_correlation(output),
         'relief': relief,
         'relief_predicted': predicted_relief(w, h, s),
         'slope': relief / (w + s),
+        'valley': valley_depth(output),
+        'sides': parameters['width'],
         'iterations': polish.get('iterations'),
     }
 
@@ -158,14 +217,14 @@ def main():
             rows.append(row)
 
     print(
-        f"{'w':>5} {'h':>5} {'s':>6} | {'fit':>6} {'raw':>7} {'below':>5} {'corr':>5} | "
-        f"{'relief':>6} {'pred':>5} {'slope':>5} | {'dev':>6} {'bent':>4}  run"
+        f"{'n':>4} {'w':>5} {'h':>5} {'s':>6} | {'fit':>6} {'raw':>7} {'below':>5} {'corr':>5} | "
+        f"{'relief':>6} {'pred':>5} {'slope':>5} {'valley':>6} | {'dev':>6} {'bent':>4}  run"
     )
     for row in rows:
         print(
-            f"{row['width']:5.3f} {row['height_scale']:5.1f} {row['smoothing']:6.3f} | "
+            f"{row['sides']:4d} {row['width']:5.3f} {row['height_scale']:5.1f} {row['smoothing']:6.3f} | "
             f"{row['fit']:6.3f} {row['fit_raw']:7.1f} {row['below']:5.3f} {row['corr']:5.2f} | "
-            f"{row['relief']:6.3f} {row['relief_predicted']:5.3f} {row['slope']:5.2f} | "
+            f"{row['relief']:6.3f} {row['relief_predicted']:5.3f} {row['slope']:5.2f} {row['valley']:6.2f} | "
             f"{row['deviation']:6.4f} {row['bent']:4.2f}  {pathlib.Path(row['run']).name}"
         )
     if arguments.output is not None:
