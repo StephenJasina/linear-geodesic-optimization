@@ -62,8 +62,23 @@
         <input type="checkbox" id="show-geodesics" name="show-geodesics">
         <label for="show-geodesics">Show geodesics</label><br />
 
+        <div id="div-geodesic-filter" style="display: none;">
+          <label for="geodesic-source">Source</label>
+          <select id="geodesic-source" name="geodesic-source"></select><br />
+          <label for="geodesic-destination">Destination</label>
+          <select id="geodesic-destination" name="geodesic-destination"></select><br />
+          <input type="checkbox" id="geodesic-either-direction" name="geodesic-either-direction" checked>
+          <label for="geodesic-either-direction">Either direction</label><br />
+          <label for="geodesic-top-n">Top by traffic</label>
+          <input type="range" id="geodesic-top-n" name="geodesic-top-n" min="1" max="1" step="1" value="1">
+          <span id="span-geodesic-top-n"></span><br />
+          <input type="checkbox" id="geodesic-hide-zero" name="geodesic-hide-zero">
+          <label for="geodesic-hide-zero">Hide geodesics without traffic</label><br />
+          <div id="div-geodesic-legend"></div>
+        </div>
+
         <label for="range-magnetize">Route magnetism</label>
-        <input type="range" id="range-magnetize" name="range-magnetize" min="0" max="1" step="0.01" value="0" disabled><br />
+        <input type="range" id="range-magnetize" name="range-magnetize" min="0" max="1" step="0.01" value="0" disabled style="display: none;"><br />
 
         <input type="checkbox" id="show-grid" name="show-grid">
         <label for="show-grid">Show grid</label><br />
@@ -97,6 +112,8 @@
     <div id="div-traffic" style="z-index: 100;" onmousedown="event.preventDefault ? event.preventDefault() : event.returnValue = false">
       <table id="table-traffic">
       </table>
+      <div id="div-traffic-note"><span class="traffic-swatch-ignored"></span>Diagonal (traffic within one node or cluster) is ignored: not colored, and not counted in the scale's max</div>
+      <div id="div-traffic-readout">&nbsp;</div>
     </div>
 
     <button type="button" id="button-help" class="button-gui"><b>?</b></button>
@@ -107,6 +124,7 @@
         <li>Right click + drag to pan</li>
         <li>Scroll to zoom</li>
         <li><kbd class="key">Esc</kbd> to reset zoom</li>
+        <li>In the traffic matrix, hover over a cell to highlight its geodesic; click a row (source) or column (destination) label, or a cell, to filter the geodesics (click again to clear)</li>
         <li><kbd class="key">S</kbd> to save a screenshot</li>
         <li><kbd class="key">G</kbd> to play/stop the animation</li>
         <li><kbd class="key">,</kbd> / <kbd class="key">.</kbd> to jump to the previous/next keyframe</li>

@@ -86,6 +86,53 @@ canvas {
     input[type="range"] {
       width: 300px;
     }
+    #div-geodesic-filter {
+      margin: 2px 0 6px 24px;
+      font-size: 13px;
+      select {
+        font-family: 'Roboto Mono', monospace;
+        max-width: 220px;
+      }
+      input#geodesic-top-n {
+        width: 120px;
+        vertical-align: middle;
+      }
+    }
+    #div-geodesic-legend {
+      max-height: 200px;
+      overflow-y: auto;
+      margin-top: 4px;
+      margin-right: 20px;
+      font-size: 12px;
+      .legend-header {
+        color: #666666;
+        margin-bottom: 2px;
+      }
+      .legend-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        cursor: default;
+      }
+      .legend-row:hover {
+        background-color: rgba(0, 0, 0, 0.08);
+      }
+      .legend-swatch {
+        width: 14px;
+        height: 4px;
+        flex: none;
+      }
+      .legend-text {
+        flex: 1;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .legend-traffic {
+        color: #666666;
+        padding-right: 6px;
+      }
+    }
     input#range-magnetize, input#range-speed {
       width: 120px;
       vertical-align: middle;
@@ -153,9 +200,90 @@ canvas {
   position: absolute;
   top: 100px;
   right: 100px;
-  width: 400px;
-  height: 400px;
+  max-width: calc(100vw - 600px);
+  max-height: calc(100vh - 140px);
+  overflow: auto;
   display: none;
+  padding: 8px;
+  border-radius: 5px;
+  background-color: rgba(255, 255, 255, 0.85);
+  font-size: 10px;
+  user-select: none;
+}
+#table-traffic {
+  border-collapse: collapse;
+  td {
+    width: 10px;
+    min-width: 10px;
+    height: 10px;
+    padding: 0;
+    border: 1px solid rgba(255, 255, 255, 0.6);
+    cursor: pointer;
+  }
+  td:hover {
+    outline: 2px solid black;
+  }
+  /* Diagonal (intra-cluster) cells are left out of the color scale */
+  td.traffic-cell-ignored {
+    background: repeating-linear-gradient(
+      45deg, #bbbbbb 0px, #bbbbbb 2px, #ffffff 2px, #ffffff 4px
+    );
+  }
+  th {
+    font-weight: normal;
+    color: #444444;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .traffic-row-header {
+    text-align: right;
+    padding: 0 4px 0 0;
+  }
+  .traffic-column-header {
+    vertical-align: bottom;
+    padding: 0 0 4px 0;
+    span {
+      writing-mode: vertical-rl;
+      transform: rotate(180deg);
+    }
+  }
+  .traffic-corner {
+    vertical-align: bottom;
+    text-align: right;
+    padding: 0 4px 4px 0;
+    cursor: default;
+    color: #888888;
+  }
+  .traffic-header-hover {
+    color: black;
+    font-weight: bold;
+  }
+  .traffic-header-selected {
+    color: #4CAF50;
+    font-weight: bold;
+  }
+}
+#div-traffic-note {
+  contain: inline-size;
+  margin-top: 6px;
+  color: #666666;
+  .traffic-swatch-ignored {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    vertical-align: middle;
+    margin-right: 4px;
+    background: repeating-linear-gradient(
+      45deg, #bbbbbb 0px, #bbbbbb 2px, #ffffff 2px, #ffffff 4px
+    );
+  }
+}
+#div-traffic-readout {
+  /* Wrap to the table's width instead of widening the panel */
+  contain: inline-size;
+  margin-top: 6px;
+  font-size: 12px;
+  white-space: pre-wrap;
 }
 #div-table-traffic {
   position: absolute;

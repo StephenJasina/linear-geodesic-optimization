@@ -242,6 +242,97 @@ function getInterpolatedGeodesic(options, k, networkIndex) {
 	return blendPolylines(path, dataset.routesCanonical[k], options.magnetize);
 }
 
+/**
+ * Label of node `i` (its index if the animation has no labels).
+ */
+function getNodeLabel(dataset, i) {
+	let label = dataset.vertices[i].label;
+	return label == null || label === "" ? String(i) : String(label);
+}
+/**
+ * A short form of a node label: clustered nodes have `/`-joined labels, so
+ * keep the first part and count the rest, then truncate to `maxLength`.
+ */
+function shortenLabel(label, maxLength = 10) {
+	let parts = label.split("/");
+	let suffix = parts.length > 1 ? `+${parts.length - 1}` : "";
+	let head = parts[0];
+	if (head.length + suffix.length > maxLength) {
+		head = head.substring(0, Math.max(maxLength - suffix.length - 1, 1)) + "…";
+	}
+	return head + suffix;
+}
+/**
+ * Traffic from node `i` to node `j` at the (fractional) frame
+ * `networkIndex`, interpolated between keyframes (0 without traffic).
+ */
+function getTrafficAt(dataset, i, j, networkIndex) {
+	if (!dataset.hasValidTraffic) {
+		return 0.;
+	}
+	let frameLast = dataset.times.length - 1;
+	let index = Math.min(Math.max(networkIndex, 0), frameLast);
+	let indexPrevious = Math.floor(index);
+	let indexNext = Math.ceil(index);
+	let alpha = index - indexPrevious;
+	return alpha * dataset.traffic[indexNext][i][j] + (1 - alpha) * dataset.traffic[indexPrevious][i][j];
+}
+/**
+ * Traffic carried by geodesic `k` at the (fractional) frame `networkIndex`:
+ * that of its source-destination pair, plus the reverse direction's if no
+ * other geodesic covers it (endpoint geodesics stand for unordered pairs).
+ */
+function getGeodesicTraffic(dataset, k, networkIndex) {
+	let [s, d] = dataset.routeEndpoints[k];
+	if (s === d) {
+		return 0.;
+	}
+	let traffic = getTrafficAt(dataset, s, d, networkIndex);
+	if (!dataset.routePairs.has(`${d},${s}`)) {
+		traffic += getTrafficAt(dataset, d, s, networkIndex);
+	}
+	return traffic;
+}
+/**
+ * Whether geodesic `k` passes the tab's source and destination filters.
+ */
+function geodesicMatchesEndpoints(options, k) {
+	let [s, d] = options.dataset.routeEndpoints[k];
+	let source = options.geodesicSource;
+	let destination = options.geodesicDestination;
+	let matches = (a, b) => (source === null || source === a) && (destination === null || destination === b);
+	return matches(s, d) || (options.geodesicEitherDirection && matches(d, s));
+}
+/**
+ * Indices of the geodesics the tab draws at the (fractional) frame
+ * `networkIndex`, after its source/destination, zero-traffic, and top-N
+ * filters, ordered by decreasing traffic (by index without traffic). Return
+ * null if the animation can't be filtered (it has no geodesic routes).
+ */
+function getVisibleGeodesics(options, networkIndex) {
+	let dataset = options.dataset;
+	if (dataset === null || dataset.routeEndpoints === null) {
+		return null;
+	}
+	let candidates = [];
+	for (let k = 0; k < dataset.routeEndpoints.length; ++k) {
+		if (geodesicMatchesEndpoints(options, k)) {
+			candidates.push({ k: k, traffic: getGeodesicTraffic(dataset, k, networkIndex) });
+		}
+	}
+	if (dataset.hasValidTraffic) {
+		if (options.geodesicHideZero) {
+			candidates = candidates.filter((candidate) => candidate.traffic > 0.);
+		}
+		// Stable, so ties keep the collation's order
+		candidates.sort((a, b) => b.traffic - a.traffic);
+		if (options.geodesicTopN !== null) {
+			candidates = candidates.slice(0, options.geodesicTopN);
+		}
+	}
+	return candidates;
+}
+
 function getCurrentTab() {
 	return elementsByTab[indexTabCurrent];
 }
@@ -298,6 +389,7 @@ function updateTimeDisplays() {
 	updateTimeLabel();
 	updateOutages();
 	updateTrafficTable();
+	updateGeodesicLegend();
 }
 rangeAnimation.oninput = function() {
 	timeInitial = getCurrentTime();
@@ -431,6 +523,225 @@ let checkboxShowGeodesics = document.getElementById("show-geodesics");
 checkboxShowGeodesics.onchange = function() {
 	getCurrentTab().showGeodesics = checkboxShowGeodesics.checked;
 	getCurrentTab().canvasNeedsUpdate = true;
+	syncGeodesicFilterControls();
+}
+
+// Filtering the geodesics by source, destination, and traffic. The filter is
+// per tab; these controls show the current tab's.
+let divGeodesicFilter = document.getElementById("div-geodesic-filter");
+let selectGeodesicSource = document.getElementById("geodesic-source");
+let selectGeodesicDestination = document.getElementById("geodesic-destination");
+let checkboxGeodesicEitherDirection = document.getElementById("geodesic-either-direction");
+let rangeGeodesicTopN = document.getElementById("geodesic-top-n");
+let spanGeodesicTopN = document.getElementById("span-geodesic-top-n");
+let checkboxGeodesicHideZero = document.getElementById("geodesic-hide-zero");
+let divGeodesicLegend = document.getElementById("div-geodesic-legend");
+// Dataset the source and destination menus were built for
+let geodesicFilterDataset = null;
+// Indices of the geodesics highlighted by hovering over the legend
+let geodesicHover = new Set();
+// What the legend shows, to rebuild it only when that changes
+let geodesicLegendKey = null;
+let geodesicLegendTrafficSpans = [];
+
+/**
+ * Reset a tab's geodesic filter (for a newly loaded animation).
+ */
+function resetGeodesicFilter(options) {
+	options.geodesicSource = null;
+	options.geodesicDestination = null;
+	options.geodesicTopN = null;
+}
+function buildGeodesicFilterMenus(dataset) {
+	if (dataset === geodesicFilterDataset) {
+		return;
+	}
+	geodesicFilterDataset = dataset;
+	for (let select of [selectGeodesicSource, selectGeodesicDestination]) {
+		select.replaceChildren();
+		let optionAny = document.createElement("option");
+		optionAny.value = "";
+		optionAny.text = "Any";
+		select.appendChild(optionAny);
+		if (dataset === null) {
+			continue;
+		}
+		let order = dataset.vertices.map((_, i) => i);
+		order.sort((a, b) => getNodeLabel(dataset, a).localeCompare(getNodeLabel(dataset, b)));
+		for (let i of order) {
+			let option = document.createElement("option");
+			option.value = String(i);
+			option.text = shortenLabel(getNodeLabel(dataset, i), 24);
+			option.title = getNodeLabel(dataset, i);
+			select.appendChild(option);
+		}
+	}
+}
+/**
+ * Show the current tab's geodesic filter in the controls.
+ */
+function syncGeodesicFilterControls() {
+	let options = getCurrentTab();
+	let dataset = options.dataset;
+	let canFilter = dataset !== null && dataset.routeEndpoints !== null;
+	divGeodesicFilter.style.display = canFilter && options.showGeodesics ? "block" : "none";
+	buildGeodesicFilterMenus(dataset);
+	if (canFilter) {
+		selectGeodesicSource.value = options.geodesicSource === null ? "" : String(options.geodesicSource);
+		selectGeodesicDestination.value = options.geodesicDestination === null ? "" : String(options.geodesicDestination);
+		checkboxGeodesicEitherDirection.checked = options.geodesicEitherDirection;
+		checkboxGeodesicHideZero.checked = options.geodesicHideZero;
+		checkboxGeodesicHideZero.disabled = !dataset.hasValidTraffic;
+		let count = dataset.routeEndpoints.length;
+		rangeGeodesicTopN.max = String(Math.max(count, 1));
+		rangeGeodesicTopN.value = String(options.geodesicTopN === null ? count : options.geodesicTopN);
+		rangeGeodesicTopN.disabled = !dataset.hasValidTraffic;
+		spanGeodesicTopN.innerText = options.geodesicTopN === null ? `all ${count}` : `${options.geodesicTopN} / ${count}`;
+	}
+	updateGeodesicLegend();
+}
+function onGeodesicFilterChange() {
+	getCurrentTab().canvasNeedsUpdate = true;
+	syncGeodesicFilterControls();
+	updateTrafficTable();
+}
+selectGeodesicSource.onchange = function() {
+	let value = selectGeodesicSource.value;
+	getCurrentTab().geodesicSource = value === "" ? null : Number(value);
+	onGeodesicFilterChange();
+}
+selectGeodesicDestination.onchange = function() {
+	let value = selectGeodesicDestination.value;
+	getCurrentTab().geodesicDestination = value === "" ? null : Number(value);
+	onGeodesicFilterChange();
+}
+checkboxGeodesicEitherDirection.onchange = function() {
+	getCurrentTab().geodesicEitherDirection = checkboxGeodesicEitherDirection.checked;
+	onGeodesicFilterChange();
+}
+checkboxGeodesicHideZero.onchange = function() {
+	getCurrentTab().geodesicHideZero = checkboxGeodesicHideZero.checked;
+	onGeodesicFilterChange();
+}
+rangeGeodesicTopN.oninput = function() {
+	let value = Number(rangeGeodesicTopN.value);
+	getCurrentTab().geodesicTopN = value >= Number(rangeGeodesicTopN.max) ? null : value;
+	onGeodesicFilterChange();
+}
+/**
+ * Toggle the current tab's source and/or destination filter (from a click
+ * on the traffic matrix; null leaves that end unchanged), and show the
+ * geodesics.
+ */
+function toggleGeodesicEndpoints(source, destination) {
+	let options = getCurrentTab();
+	if (source !== null && destination !== null) {
+		let same = options.geodesicSource === source && options.geodesicDestination === destination;
+		options.geodesicSource = same ? null : source;
+		options.geodesicDestination = same ? null : destination;
+	} else if (source !== null) {
+		options.geodesicSource = options.geodesicSource === source ? null : source;
+	} else if (destination !== null) {
+		options.geodesicDestination = options.geodesicDestination === destination ? null : destination;
+	}
+	if (!checkboxShowGeodesics.checked) {
+		checkboxShowGeodesics.checked = true;
+		checkboxShowGeodesics.dispatchEvent(new Event("change"));
+	}
+	onGeodesicFilterChange();
+}
+
+function formatTraffic(value) {
+	if (value === 0.) {
+		return "0";
+	}
+	let magnitude = Math.abs(value);
+	if (magnitude >= 1e5 || magnitude < 1e-2) {
+		return value.toExponential(2);
+	}
+	return String(Number(value.toPrecision(3)));
+}
+function colorToCSS(color) {
+	if (Array.isArray(color)) {
+		return `rgb(${color[0]}, ${color[1]}, ${color[2]})`;
+	}
+	return color == null ? "#000000" : String(color);
+}
+/**
+ * List the current tab's visible geodesics (color, endpoints, traffic). The
+ * list is rebuilt only when the set or its order changes; otherwise only
+ * the traffic numbers are updated.
+ */
+function updateGeodesicLegend() {
+	let options = getCurrentTab();
+	let dataset = options.dataset;
+	let networkIndex = getTabNetworkIndex(options);
+	let visible = options.showGeodesics ? getVisibleGeodesics(options, networkIndex) : null;
+	if (visible === null) {
+		if (geodesicLegendKey !== null) {
+			divGeodesicLegend.replaceChildren();
+			geodesicLegendKey = null;
+			geodesicLegendTrafficSpans = [];
+		}
+		if (geodesicHover.size != 0) {
+			geodesicHover.clear();
+			markCanvasesForUpdate();
+		}
+		return;
+	}
+
+	let key = visible.map((candidate) => candidate.k).join(",");
+	if (key !== geodesicLegendKey || divGeodesicLegend.dataset.owner !== String(options.buttonTab.id)) {
+		geodesicLegendKey = key;
+		divGeodesicLegend.dataset.owner = String(options.buttonTab.id);
+		divGeodesicLegend.replaceChildren();
+		geodesicLegendTrafficSpans = [];
+		// Rows under the pointer may be gone
+		if (geodesicHover.size != 0) {
+			geodesicHover.clear();
+			markCanvasesForUpdate();
+		}
+
+		let header = document.createElement("div");
+		header.className = "legend-header";
+		header.innerText = visible.length == 0
+			? "No geodesics match"
+			: `${visible.length} geodesic${visible.length == 1 ? "" : "s"} shown${dataset.hasValidTraffic ? " (traffic)" : ""}`;
+		divGeodesicLegend.appendChild(header);
+
+		let colors = dataset.edgeColors[0];
+		for (let { k } of visible) {
+			let [s, d] = dataset.routeEndpoints[k];
+			let row = document.createElement("div");
+			row.className = "legend-row";
+			let swatch = document.createElement("span");
+			swatch.className = "legend-swatch";
+			swatch.style.backgroundColor = colorToCSS(colors == null ? null : colors[k]);
+			let text = document.createElement("span");
+			text.className = "legend-text";
+			let arrow = dataset.routePairs.has(`${d},${s}`) ? "->" : "<->";
+			text.innerText = `${shortenLabel(getNodeLabel(dataset, s))} ${arrow} ${shortenLabel(getNodeLabel(dataset, d))}`;
+			row.title = `${getNodeLabel(dataset, s)} ${arrow} ${getNodeLabel(dataset, d)}`;
+			let traffic = document.createElement("span");
+			traffic.className = "legend-traffic";
+			row.append(swatch, text, traffic);
+			row.addEventListener("mouseenter", function() {
+				geodesicHover.add(k);
+				markCanvasesForUpdate();
+			});
+			row.addEventListener("mouseleave", function() {
+				geodesicHover.delete(k);
+				markCanvasesForUpdate();
+			});
+			divGeodesicLegend.appendChild(row);
+			geodesicLegendTrafficSpans.push(traffic);
+		}
+	}
+	if (dataset.hasValidTraffic) {
+		visible.forEach((candidate, index) => {
+			geodesicLegendTrafficSpans[index].innerText = formatTraffic(candidate.traffic);
+		});
+	}
 }
 
 let rangeMagnetize = document.getElementById("range-magnetize");
@@ -484,10 +795,12 @@ selectHatchingMode.onchange = function() {
 }
 
 let checkboxShowTrafficMatrix = document.getElementById("show-traffic-matrix");
+let labelShowTrafficMatrix = document.querySelector('label[for="show-traffic-matrix"]');
 function updateTrafficMatrixVisibility() {
 	let dataset = getCurrentTab().dataset;
 	let hasTraffic = dataset !== null && dataset.hasValidTraffic;
 	checkboxShowTrafficMatrix.style.display = hasTraffic ? "inline" : "none";
+	labelShowTrafficMatrix.style.display = hasTraffic ? "inline-block" : "none";
 	divTraffic.style.display = hasTraffic && checkboxShowTrafficMatrix.checked ? "grid" : "none";
 }
 checkboxShowTrafficMatrix.onchange = updateTrafficMatrixVisibility;
@@ -653,6 +966,7 @@ function updateCurrentTabControls() {
 	rangeMagnetize.disabled = dataset === null || dataset.routeHops === null;
 	buildTrafficTable(dataset);
 	updateTrafficMatrixVisibility();
+	syncGeodesicFilterControls();
 	updateTimeDisplays();
 }
 function swapToTab(event) {
@@ -790,6 +1104,15 @@ function addTab(dataset = undefined) {
 		"showHoveringGraph": false,
 		"showWeightArcs": false,
 		"showGeodesics": false,
+		// Geodesic filter: node indices of the source and destination (null
+		// for any), whether a geodesic may match in reverse, how many of the
+		// highest-traffic geodesics to show (null for all), and whether to
+		// hide geodesics without traffic
+		"geodesicSource": null,
+		"geodesicDestination": null,
+		"geodesicEitherDirection": true,
+		"geodesicTopN": null,
+		"geodesicHideZero": false,
 		"magnetize": 0.,
 		"showGrid": false,
 		"showContours": false,
@@ -855,7 +1178,11 @@ buttonRemoveTab.onclick = removeTab;
 
 let divTraffic = document.getElementById("div-traffic");
 let tableTraffic = document.getElementById("table-traffic");
+let divTrafficReadout = document.getElementById("div-traffic-readout");
 let tableTrafficCells = new Array(0);
+// Header cells labeling the rows (sources) and columns (destinations)
+let tableTrafficRowHeaders = new Array(0);
+let tableTrafficColumnHeaders = new Array(0);
 // Dataset the traffic table was built for
 let tableTrafficDataset = null;
 // [i, j] pairs of the hovered cells. Every tab whose animation has traffic
@@ -863,6 +1190,7 @@ let tableTrafficDataset = null;
 let tableTrafficHover = new Set();
 /**
  * Rebuild the traffic table for `dataset`, unless it is already showing it.
+ * Its rows are sources and its columns destinations, labeled by node.
  */
 function buildTrafficTable(dataset) {
 	if (dataset === tableTrafficDataset) {
@@ -870,34 +1198,78 @@ function buildTrafficTable(dataset) {
 	}
 	tableTrafficDataset = dataset;
 
-	while (tableTraffic.hasChildNodes()) {
-		tableTraffic.removeChild(tableTraffic.lastChild);
-	}
+	tableTraffic.replaceChildren();
 	if (tableTrafficHover.size != 0) {
 		markCanvasesForUpdate();
 	}
 	tableTrafficHover = new Set();
 	tableTrafficCells = new Array(0);
+	tableTrafficRowHeaders = new Array(0);
+	tableTrafficColumnHeaders = new Array(0);
+	divTrafficReadout.innerHTML = "&nbsp;";
 	if (dataset === null || !dataset.hasValidTraffic) {
 		return;
 	}
 
 	let n = dataset.vertices.length;
+	let canFilter = dataset.routeEndpoints !== null;
+
+	let headerRow = document.createElement("tr");
+	let corner = document.createElement("th");
+	corner.className = "traffic-corner";
+	corner.innerText = "src \\ dst";
+	headerRow.appendChild(corner);
+	tableTrafficColumnHeaders = new Array(n);
+	for (let j = 0; j < n; ++j) {
+		let header = document.createElement("th");
+		header.className = "traffic-column-header";
+		let text = document.createElement("span");
+		text.innerText = shortenLabel(getNodeLabel(dataset, j));
+		header.appendChild(text);
+		header.title = `To ${getNodeLabel(dataset, j)}` + (canFilter ? " (click to filter geodesics)" : "");
+		if (canFilter) {
+			header.addEventListener("click", () => toggleGeodesicEndpoints(null, j));
+		}
+		headerRow.appendChild(header);
+		tableTrafficColumnHeaders[j] = header;
+	}
+	tableTraffic.appendChild(headerRow);
+
 	tableTrafficCells = new Array(n);
+	tableTrafficRowHeaders = new Array(n);
 	for (let i = 0; i < n; ++i) {
 		let tableRow = document.createElement("tr");
+		let header = document.createElement("th");
+		header.className = "traffic-row-header";
+		header.innerText = shortenLabel(getNodeLabel(dataset, i));
+		header.title = `From ${getNodeLabel(dataset, i)}` + (canFilter ? " (click to filter geodesics)" : "");
+		if (canFilter) {
+			header.addEventListener("click", () => toggleGeodesicEndpoints(i, null));
+		}
+		tableRow.appendChild(header);
+		tableTrafficRowHeaders[i] = header;
+
 		let tableTrafficCellsRow = new Array(n);
 		for (let j = 0; j < n; ++j) {
 			let cell = document.createElement("td");
+			if (i == j) {
+				cell.classList.add("traffic-cell-ignored");
+				cell.title = "Traffic within this node or cluster: ignored (not colored, not in the scale's max)";
+			}
 			let pair = [i, j];
 			cell.addEventListener("mouseenter", function(event) {
 				tableTrafficHover.add(pair);
 				markCanvasesForUpdate();
+				updateTrafficTable();
 			});
 			cell.addEventListener("mouseleave", function(event) {
 				tableTrafficHover.delete(pair);
 				markCanvasesForUpdate();
+				updateTrafficTable();
 			});
+			if (canFilter) {
+				cell.addEventListener("click", () => toggleGeodesicEndpoints(i, j));
+			}
 			tableRow.appendChild(cell);
 			tableTrafficCellsRow[j] = cell;
 		}
@@ -906,7 +1278,9 @@ function buildTrafficTable(dataset) {
 	}
 }
 /**
- * Color the traffic table by the current tab's traffic at its current time.
+ * Color the traffic table by the current tab's traffic at its current time,
+ * mark the hovered cell's row and column and the tab's geodesic filter, and
+ * show the hovered cell's traffic.
  */
 function updateTrafficTable() {
 	let options = getCurrentTab();
@@ -916,20 +1290,45 @@ function updateTrafficTable() {
 	}
 
 	let currentNetworkIndex = getTabNetworkIndex(options);
-	let indexPrevious = Math.floor(currentNetworkIndex);
-	let indexNext = Math.ceil(currentNetworkIndex);
-	let alpha = currentNetworkIndex - indexPrevious;
-
-	for (let i = 0; i < dataset.vertices.length; ++i) {
-		for (let j = 0; j < dataset.vertices.length; ++j) {
+	let n = dataset.vertices.length;
+	for (let i = 0; i < n; ++i) {
+		for (let j = 0; j < n; ++j) {
 			let cell = tableTrafficCells[i][j];
-			let trafficAtCell = alpha * dataset.traffic[indexNext][i][j] + (1 - alpha) * dataset.traffic[indexPrevious][i][j];
+			if (i == j) {
+				// Ignored (hatched by the traffic-cell-ignored class)
+				continue;
+			}
+			let trafficAtCell = getTrafficAt(dataset, i, j, currentNetworkIndex);
 			if (dataset.trafficMax != 0.) {
 				trafficAtCell /= dataset.trafficMax;
 			}
 			let color = getWeightedColor(1. - trafficAtCell);
 			cell.style.backgroundColor = color;
 		}
+	}
+
+	let hoveredRows = new Set();
+	let hoveredColumns = new Set();
+	let readout = [];
+	for (let [i, j] of tableTrafficHover) {
+		hoveredRows.add(i);
+		hoveredColumns.add(j);
+		let traffic = getTrafficAt(dataset, i, j, currentNetworkIndex);
+		let share = i == j
+			? " (diagonal: ignored, not in the scale)"
+			: dataset.trafficMax != 0. ? ` (${(100 * traffic / dataset.trafficMax).toFixed(1)}% of max)` : "";
+		readout.push(`${getNodeLabel(dataset, i)} -> ${getNodeLabel(dataset, j)}: ${formatTraffic(traffic)}${share}`);
+	}
+	for (let i = 0; i < n; ++i) {
+		tableTrafficRowHeaders[i].classList.toggle("traffic-header-hover", hoveredRows.has(i));
+		tableTrafficRowHeaders[i].classList.toggle("traffic-header-selected", options.geodesicSource === i);
+		tableTrafficColumnHeaders[i].classList.toggle("traffic-header-hover", hoveredColumns.has(i));
+		tableTrafficColumnHeaders[i].classList.toggle("traffic-header-selected", options.geodesicDestination === i);
+	}
+	if (readout.length == 0) {
+		divTrafficReadout.innerHTML = "&nbsp;";
+	} else {
+		divTrafficReadout.innerText = readout.join("\n");
 	}
 }
 
@@ -1030,9 +1429,11 @@ function drawLayers(options) {
 
 		if (options.showGeodesics) {
 			let geodesicsToDraw = getTabGeodesics(options)[currentNetworkIndexInt];
+			let visible = getVisibleGeodesics(options, currentNetworkIndex);
+			let isVisible = visible === null ? null : new Set(visible.map((candidate) => candidate.k));
 			if (dataset.routeHops !== null) {
 				geodesicsToDraw = dataset.routeHops.map((_, k) =>
-					getInterpolatedGeodesic(options, k, currentNetworkIndex)
+					isVisible !== null && !isVisible.has(k) ? [] : getInterpolatedGeodesic(options, k, currentNetworkIndex)
 				);
 			}
 			layers.geodesics = geodesicsToDraw;
@@ -1051,6 +1452,17 @@ function drawLayers(options) {
 				}
 			}
 			layers.traffic = trafficPathsToDraw;
+		}
+
+		// Geodesics hovered over in the legend, which lists the current
+		// tab's geodesics (so only tabs showing the same animation)
+		if (geodesicHover.size != 0 && dataset === getCurrentTab().dataset && dataset.routeHops !== null) {
+			if (layers.traffic === null) {
+				layers.traffic = [];
+			}
+			for (let k of geodesicHover) {
+				layers.traffic.push(getInterpolatedGeodesic(options, k, currentNetworkIndex));
+			}
 		}
 
 		if (options.showOutages && dataset.times.length > 1) {
@@ -1363,6 +1775,10 @@ function loadDataset(data) {
 		"geodesicsCanonical": null,
 		"geodesicsOriginalCanonical": null,
 		"trafficRouteIndex": null,
+		// Source and destination node of each geodesic, and the set of
+		// "source,destination" keys they cover (null without routes)
+		"routeEndpoints": null,
+		"routePairs": null,
 
 		"divisions": animationData[0].height.length,
 		"mapCenter": data.map.center,
@@ -1392,14 +1808,16 @@ function loadDataset(data) {
 	}
 
 	if (dataset.hasValidTraffic) {
+		// Skip the diagonal: traffic within one node (or cluster) doesn't
+		// cross the network, and it would dominate the scale
 		for (let trafficMatrix of dataset.traffic) {
-			for (let trafficMatrixRow of trafficMatrix) {
-				for (let trafficMatrixCell of trafficMatrixRow) {
-					if (trafficMatrixCell > dataset.trafficMax) {
+			trafficMatrix.forEach((trafficMatrixRow, i) => {
+				trafficMatrixRow.forEach((trafficMatrixCell, j) => {
+					if (i != j && trafficMatrixCell > dataset.trafficMax) {
 						dataset.trafficMax = trafficMatrixCell;
 					}
-				}
-			}
+				});
+			});
 		}
 	}
 
@@ -1412,6 +1830,10 @@ function loadDataset(data) {
 		dataset.geodesicsOriginalCanonical = hasOriginal ? new Array(n).fill(null) : null;
 		// Later routes overwrite earlier ones, as in collation's traffic paths
 		dataset.trafficRouteIndex = new Map();
+		dataset.routeEndpoints = data.geodesicRoutes.map((route) =>
+			route.length == 0 ? [null, null] : [route[0], route[route.length - 1]]
+		);
+		dataset.routePairs = new Set(dataset.routeEndpoints.map(([s, d]) => `${s},${d}`));
 		data.geodesicRoutes.forEach((route, k) => {
 			if (route.length >= 2) {
 				dataset.trafficRouteIndex.set(`${route[0]},${route[route.length - 1]}`, k);
@@ -1495,6 +1917,7 @@ function loadDataset(data) {
  */
 function setTabDataset(options, dataset) {
 	options.dataset = dataset;
+	resetGeodesicFilter(options);
 
 	if (getPlaneDivisions(options.plane) != dataset.divisions) {
 		let planeOld = options.plane;
