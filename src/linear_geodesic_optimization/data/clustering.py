@@ -161,6 +161,7 @@ def fix_routes(graph: nx.Graph, routes):
                 # Don't add self-loops
                 continue
             route_new.append(representative)
+            representative_previous = representative
         routes_new.append(route_new)
 
     return routes_new
