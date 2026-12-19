@@ -242,12 +242,34 @@ def reroute_link_outage(graph, routes, traffic_matrix):
         lambda alpha: interpolate_routes(routes, routes_after, traffic_matrix, alpha),
     )
 
+def reroute_link_removed(graph, routes, traffic_matrix):
+    # For each link: drain it (as in reroute_link_outage, but for every
+    # link), then remove it from the topology in one final frame. The
+    # endpoints match ../reroute/link_removed/graph.json and
+    # ../reroute/link_removed/graph_removed_<link>.json.
+    for link in graph.edges:
+        link = tuple(sorted(link))
+        directory_output = pathlib.PurePath('reroute_link_removed', ''.join(link))
+        routes_after = routes_without_link(graph, link)
+        alphas = np.linspace(0., 1., 9)
+        write_sequence(
+            graph, directory_output, alphas,
+            lambda alpha: interpolate_routes(routes, routes_after, traffic_matrix, alpha),
+        )
+        graph_removed = graph.copy()
+        graph_removed.remove_edge(*link)
+        write_graph(
+            graph_removed, frame_from_matrix(routes_after, traffic_matrix),
+            directory_output / f'graph_{len(alphas)}.json'
+        )
+
 EXAMPLES = {
     'two_clusters': two_clusters,
     'two_clusters_extreme': two_clusters_extreme,
     'die_out': die_out,
     'two_clusters_die_out': two_clusters_die_out,
     'reroute_link_outage': reroute_link_outage,
+    'reroute_link_removed': reroute_link_removed,
 }
 
 def main(names: list[str]):
