@@ -1,0 +1,27 @@
+\documentclass{article}
+
+\usepackage{amsfonts,amsmath,amssymb}
+
+\input{defs.tex}
+
+\begin{document}
+	TODO: Document the pipeline \begin{enumerate}
+		\item
+		Gather data. As input, take: \begin{itemize}
+			\item
+			Geolocated routers/PoPs
+			\item
+			(Optional) Pairwise latency measurements between routers. If this is missing, it can be approximated using GCLs.
+			\item
+			(Semi-optional) Routing information and some kind of traffic measurements. If needed, these can both be inferred to some degree (the former by using latencies, and the latter by using tomography)
+		\end{itemize} If any data is missing, use various inference methods to approximate them.
+		\item
+		Compute Ricci curvatures using the data-plane transport plan.
+		\item
+		Construct an initial manifold by adding ridges along links.
+		\item
+		Refine the manifold using L-BFGS and our original optimization function. (Now using the much faster autodiff-based implementation).
+		\item
+		Postprocess and display the surface.
+	\end{enumerate}
+\end{document}
