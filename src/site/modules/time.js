@@ -1,9 +1,46 @@
 /**
+ * Fraction of each interval between keyframes that the animation rests on a
+ * keyframe, split evenly between the two ends: 0 eases continuously, and 1
+ * jumps from one keyframe to the next halfway between them.
+ */
+let keyframeHold = 0.5;
+
+/**
+ * @param {number} hold
+ */
+export function setKeyframeHold(hold) {
+	keyframeHold = Math.min(Math.max(hold, 0.), 1.);
+}
+
+/**
+ * Reshape a fraction of an interval between keyframes so that it rests at
+ * the keyframes for the hold and eases between them with a smoothstep. The
+ * result is point-symmetric about 1/2 and has zero speed at the keyframes.
+ *
+ * @param {number} lambda
+ * @returns {number}
+ */
+export function easeKeyframe(lambda) {
+	if (keyframeHold >= 1.) {
+		return lambda < 0.5 ? 0. : 1.;
+	}
+	let x = (lambda - keyframeHold / 2.) / (1. - keyframeHold);
+	if (x <= 0.) {
+		return 0.;
+	}
+	if (x >= 1.) {
+		return 1.;
+	}
+	return x * x * (3. - 2. * x);
+}
+
+/**
  * Locate a time within a sorted list of times.
  *
- * Returns the index of the last time at or before t, along with how far t is
- * towards the next time (0 when t is exactly one of the times). Times outside
- * the range are clamped to its ends.
+ * Returns the index of the last time at or before t, along with how far
+ * the animation is towards the next time (0 when t is exactly one of the
+ * times). The latter is eased by `easeKeyframe`, so it can be exactly 0 or 1
+ * near the keyframes. Times outside the range are clamped to its ends.
  *
  * @param {number} t
  * @param {Array<number>} ts
@@ -30,5 +67,5 @@ export function locateTime(t, ts) {
 		}
 	}
 
-	return { index: low, lambda: (t - ts[low]) / (ts[high] - ts[low]) };
+	return { index: low, lambda: easeKeyframe((t - ts[low]) / (ts[high] - ts[low])) };
 }

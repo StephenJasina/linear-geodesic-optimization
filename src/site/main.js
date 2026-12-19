@@ -6,7 +6,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { getWeightedColor } from "./modules/colors.js";
 
 // Utilities
-import { locateTime } from "./modules/time.js";
+import { locateTime, setKeyframeHold } from "./modules/time.js";
 
 // Layers
 import { addContourShader, getContourSpacing, setContours } from "./modules/layers/contours.js";
@@ -429,6 +429,24 @@ rangeSpeed.oninput = function() {
 	}
 }
 rangeSpeed.dispatchEvent(new Event("input"));
+
+let rangeKeyframeHold = document.getElementById("range-keyframe-hold");
+let spanKeyframeHold = document.getElementById("span-keyframe-hold");
+/**
+ * Set how long the animation rests on each keyframe (see `easeKeyframe`).
+ */
+function updateKeyframeHold() {
+	let hold = parseFloat(rangeKeyframeHold.value);
+	setKeyframeHold(hold);
+	spanKeyframeHold.innerText = `${Math.round(hold * 100)}%`;
+}
+rangeKeyframeHold.oninput = function() {
+	updateKeyframeHold();
+	// Redraw the current time with the new easing
+	rangeAnimation.dispatchEvent(new Event("input"));
+}
+// The browser may restore the slider's value on reload
+updateKeyframeHold();
 
 let spanShowOriginal = document.getElementById("span-show-original");
 let checkboxShowOriginal = document.getElementById("show-original");
